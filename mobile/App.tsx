@@ -12,8 +12,8 @@ function TutorApp() {
   const [keyboard, setKeyboard] = useState(false);
   const chat = useChat();
   useEffect(() => {
-    const show = Keyboard.addListener('keyboardDidShow', () => setKeyboard(true));
-    const hide = Keyboard.addListener('keyboardDidHide', () => setKeyboard(false));
+    const show = Keyboard.addListener(Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow', () => setKeyboard(true));
+    const hide = Keyboard.addListener(Platform.OS === 'ios' ? 'keyboardWillHide' : 'keyboardDidHide', () => setKeyboard(false));
     return () => { show.remove(); hide.remove(); };
   }, []);
   useEffect(() => {
@@ -29,19 +29,20 @@ function TutorApp() {
     if (draft) chat.setDraft(draft);
     setTab('chat');
   }
-  return <SafeAreaView style={s.safe}>
+  // 화면 루트에서 키보드와 겹치는 높이만 보정한다. Android resize가 이미 줄인 공간은 중복 적용하지 않는다.
+  return <KeyboardAvoidingView style={s.safe} behavior="padding" enabled={tab === 'chat'}>
     <StatusBar style="dark" />
-    <KeyboardAvoidingView style={s.frame} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+    <SafeAreaView style={s.frame} edges={keyboard && tab === 'chat' ? ['top', 'left', 'right'] : ['top', 'bottom', 'left', 'right']}>
       {tab === 'home' && <Home start={start} />}
       {tab === 'chat' && <Chat chat={chat} />}
       {(tab === 'book' || tab === 'user') && <ScrollView contentContainerStyle={s.page}>
         <Text accessibilityRole="header" style={s.title}>{tabs[tab]}</Text>
         {tab === 'book' ? <View style={s.card}><Icon name="book" size={28} /><Text style={s.heading}>저장된 문제가 없어요</Text><Text style={s.body}>오답노트 저장은 대화 기록 기능과 함께 제공할 예정이에요.</Text></View> :
-          <View style={s.card}><Text style={s.heading}>모의 대화 설정</Text><View style={s.row}><Text style={s.label}>다음 답변에서 오류 재현</Text><Switch accessibilityLabel="다음 답변에서 오류 재현" value={chat.failNext} onValueChange={chat.setFailNext} /></View><Text style={s.body}>다음 질문에서 연결 오류와 재시도를 연습할 수 있어요.</Text></View>}
+          <View style={s.card}><Text style={s.heading}>대화 설정</Text><View style={s.row}><Text style={s.label}>기기 내 모의 답변</Text><Switch accessibilityLabel="기기 내 모의 답변" disabled={chat.status !== 'idle'} value={chat.offline} onValueChange={chat.setOffline} /></View><View style={s.row}><Text style={s.label}>다음 답변에서 오류 재현</Text><Switch disabled={!chat.offline} accessibilityLabel="다음 답변에서 오류 재현" value={chat.failNext} onValueChange={chat.setFailNext} /></View><Text style={s.body}>기기 내 모의 답변을 켜면 서버 연결 없이 연습할 수 있어요.</Text></View>}
       </ScrollView>}
       {!(tab === 'chat' && keyboard) && <TabBar tab={tab} select={setTab} />}
-    </KeyboardAvoidingView>
-  </SafeAreaView>;
+    </SafeAreaView>
+  </KeyboardAvoidingView>;
 }
 export default function App() {
   return <SafeAreaProvider><TutorApp /></SafeAreaProvider>;

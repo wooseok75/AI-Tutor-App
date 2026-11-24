@@ -1,6 +1,8 @@
 from fastapi import FastAPI
+from .tutor import router
 
 app = FastAPI(title="AI 튜터 API")
+app.include_router(router)
 
 
 @app.get("/health")
