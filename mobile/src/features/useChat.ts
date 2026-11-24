@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { type Message, type Mode, replyTo, sampleQuestion } from './mockTutor';
 import { streamChat, type Question, type Turn } from '../services/chat';
+import { previewAnswer, previewQuestion } from './renderSample';
 
 type Request = { body: Question; answerId: number; offline: boolean; sample: boolean };
 export function useChat() {
@@ -39,7 +40,15 @@ export function useChat() {
         await new Promise(resolve => setTimeout(resolve, 400));
         if (active.current !== controller) return;
         if (failNext) { setFailNext(false); throw new Error('모의 연결 오류가 발생했어요.'); }
-        append(replyTo(request.body.question, request.sample, request.body.mode));
+        if (request.body.question === previewQuestion) {
+          for (let i = 0; i < previewAnswer.length; i += 16) {
+            if (active.current !== controller) return;
+            append(previewAnswer.slice(i, i + 16));
+            await new Promise(resolve => setTimeout(resolve, 65));
+          }
+        } else {
+          append(replyTo(request.body.question, request.sample, request.body.mode));
+        }
       } else {
         await streamChat(request.body, controller.signal, append);
       }
