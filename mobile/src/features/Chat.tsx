@@ -1,0 +1,52 @@
+import { type ComponentRef, useRef } from 'react';
+import { ActivityIndicator, Alert, Keyboard, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { color, Icon, IconButton } from '../components/ui';
+import { type ChatState } from './useChat';
+
+function SampleCard() {
+  return <View style={s.sample}><Text style={s.caption}>예시 이미지 · 수학</Text><Text style={s.equation}>2x + 3 = 11</Text></View>;
+}
+export function Chat({ chat }: { chat: ChatState }) {
+  const list = useRef<ComponentRef<typeof ScrollView>>(null);
+  const { status, messages } = chat;
+  const enabled = status === 'idle' && (!!chat.draft.trim() || chat.sample);
+  function newChat() {
+    if (messages.length || chat.draft || chat.sample) {
+      Alert.alert('새 대화를 시작할까요?', '현재 연습 대화와 작성 중인 질문이 지워져요.', [
+        { text: '취소', style: 'cancel' }, { text: '새 대화', onPress: chat.reset },
+      ]);
+    } else chat.reset();
+  }
+  return <View style={s.flex}>
+    <View style={s.header}><View style={s.flex}><Text style={s.title}>AI 튜터</Text><Text style={s.caption}>모의 대화</Text></View><IconButton name="plus" label="새 대화" onPress={newChat} /></View>
+    <ScrollView ref={list} style={s.flex} contentContainerStyle={s.thread} keyboardShouldPersistTaps="handled" onContentSizeChange={() => list.current?.scrollToEnd({ animated: false })}>
+      {!messages.length && <View style={s.intro}><Icon name="spark" size={30} /><Text style={s.introTitle}>어디에서 막혔나요?</Text><Text style={s.body}>문제를 입력하거나 예시 이미지를 첨부해 보세요.</Text></View>}
+      {messages.map(m => <View key={m.id} style={[s.bubble, m.role === 'user' ? s.mine : s.theirs]}>
+        <Text style={[s.caption, m.role === 'user' && s.light]}>{m.role === 'user' ? '나' : 'AI 튜터'}</Text>
+        {m.sample && <SampleCard />}
+        {!!m.text && <Text selectable style={[s.body, m.role === 'user' && s.light]}>{m.text}</Text>}
+      </View>)}
+      {status === 'loading' && <View style={s.inline}><ActivityIndicator color={color.blue} /><Text accessibilityLiveRegion="polite" style={s.caption}>답변을 준비하고 있어요…</Text></View>}
+      {status === 'error' && <View style={s.theirs}><Text accessibilityLiveRegion="polite" style={s.body}>모의 연결 오류가 발생했어요.</Text><Pressable accessibilityRole="button" onPress={chat.retry} style={s.choice}><Text style={s.selectedText}>다시 시도</Text></Pressable></View>}
+    </ScrollView>
+    <View style={s.composer}>
+      {chat.sample && <View style={s.inline}><View style={s.flex}><SampleCard /></View><IconButton name="close" label="첨부 삭제" onPress={() => chat.setSample(false)} /></View>}
+      <View style={s.inline}>{(['풀이', '힌트'] as const).map(mode => <Pressable key={mode} accessibilityRole="button" accessibilityState={{ selected: chat.mode === mode }} onPress={() => chat.setMode(mode)} style={[s.choice, chat.mode === mode && s.active]}><Text style={chat.mode === mode ? s.selectedText : s.caption}>{mode} 모드</Text></Pressable>)}</View>
+      <View style={s.inputRow}><IconButton name="image" label="예시 이미지 첨부" onPress={() => chat.setSample(true)} />
+        <TextInput accessibilityLabel="질문 입력" placeholder="질문을 입력하세요" placeholderTextColor={color.muted} value={chat.draft} onChangeText={chat.setDraft} multiline style={s.input} />
+        <IconButton primary name="send" label="질문 전송" disabled={!enabled} onPress={() => { chat.send(); Keyboard.dismiss(); }} />
+      </View>
+    </View>
+  </View>;
+}
+const s = StyleSheet.create({
+  flex: { flex: 1 }, header: { paddingHorizontal: 20, paddingVertical: 10, flexDirection: 'row', alignItems: 'center', borderBottomWidth: 1, borderColor: color.line },
+  title: { color: color.ink, fontSize: 22, fontWeight: '800' }, caption: { color: color.muted, fontSize: 13 }, thread: { padding: 16, gap: 14 },
+  intro: { padding: 20, gap: 9, backgroundColor: color.pale, borderRadius: 20 }, introTitle: { color: color.ink, fontWeight: '700', fontSize: 22 },
+  body: { fontSize: 16, lineHeight: 24, color: color.ink }, bubble: { padding: 14, gap: 6, borderRadius: 17, maxWidth: '92%' },
+  mine: { backgroundColor: color.blue, alignSelf: 'flex-end' }, theirs: { backgroundColor: '#F2F5FA', alignSelf: 'flex-start', borderRadius: 17, padding: 14 }, light: { color: '#fff' },
+  composer: { borderTopWidth: 1, borderColor: color.line, paddingHorizontal: 12, paddingVertical: 5, gap: 4 }, inline: { flexDirection: 'row', gap: 8, alignItems: 'center' },
+  choice: { paddingVertical: 9, paddingHorizontal: 12, borderRadius: 15 }, active: { backgroundColor: color.pale }, selectedText: { color: color.blue, fontWeight: '700', fontSize: 13 },
+  inputRow: { flexDirection: 'row', alignItems: 'flex-end', gap: 6 }, input: { flex: 1, minHeight: 44, maxHeight: 100, backgroundColor: '#F4F6FA', borderRadius: 14, paddingHorizontal: 12, paddingVertical: 10, fontSize: 16, color: color.ink },
+  sample: { backgroundColor: '#F4F7FE', borderRadius: 10, paddingHorizontal: 12, paddingVertical: 6 }, equation: { color: color.ink, fontSize: 20, fontWeight: '600' },
+});
