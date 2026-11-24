@@ -25,7 +25,7 @@ function TutorApp() {
     return () => back.remove();
   }, [tab]);
   function start(photo: boolean, draft?: string) {
-    if (photo) chat.setSample(true);
+    if (photo) chat.choosePhoto();
     if (draft) chat.setDraft(draft);
     setTab('chat');
   }

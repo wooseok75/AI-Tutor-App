@@ -1,13 +1,20 @@
 import { useEffect, useRef, useState } from 'react';
-import { type Message, type Mode, replyTo, sampleQuestion } from './mockTutor';
+import { Alert, Keyboard } from 'react-native';
+import { type Message, type Mode, replyTo } from './mockTutor';
+import { pickPhoto } from './photos';
+import type { Photo } from './photoPolicy';
 import { streamChat, type Question, type Turn } from '../services/chat';
 import { previewAnswer, previewQuestion } from './renderSample';
 
-type Request = { body: Question; answerId: number; offline: boolean; sample: boolean };
+type Request = { body: Question; answerId: number; offline: boolean };
 export function useChat() {
   const [messages, setMessages] = useState<Message[]>([]);
   const [draft, setDraft] = useState('');
-  const [sample, setSample] = useState(false);
+  const [photo, setPhoto] = useState<Photo | null>(null);
+  const [picking, setPicking] = useState(false);
+  const [phase, setPhase] = useState('');
+  const pickerId = useRef(0);
+  const selecting = useRef(false);
   const [mode, setMode] = useState<Mode>('풀이');
   const [offline, changeOffline] = useState(false);
   const [status, setStatus] = useState<'idle' | 'loading' | 'error'>('idle');
@@ -17,7 +24,27 @@ export function useChat() {
   const active = useRef<AbortController | null>(null);
   const history = useRef<Turn[]>([]);
   const sequence = useRef(0);
-  useEffect(() => () => { active.current?.abort(); active.current = null; }, []);
+  useEffect(() => () => { active.current?.abort(); active.current = null; pickerId.current++; }, []);
+
+  async function selectPhoto(camera: boolean) {
+    if (selecting.current) return;
+    selecting.current = true;
+    const id = ++pickerId.current;
+    setPicking(true);
+    try {
+      const next = await pickPhoto(camera);
+      if (next && id === pickerId.current) setPhoto(next);
+    } catch (e) {
+      if (id === pickerId.current) Alert.alert('사진을 가져올 수 없어요', e instanceof Error && /[가-힣]/.test(e.message) ? e.message : '다른 사진을 선택하거나 다시 촬영해 주세요.');
+    } finally { selecting.current = false; setPicking(false); }
+  }
+  function choosePhoto() {
+    Keyboard.dismiss();
+    Alert.alert('문제 사진 첨부', '사진을 가져올 방법을 선택하세요.', [
+      { text: '취소', style: 'cancel' }, { text: '갤러리', onPress: () => void selectPhoto(false) },
+      { text: '카메라', onPress: () => void selectPhoto(true) },
+    ]);
+  }
 
   // 재시도는 같은 질문과 답변 ID를 사용하고, 완료된 턴만 문맥에 추가한다.
   async function respond() {
@@ -25,6 +52,7 @@ export function useChat() {
     if (!request || active.current) return;
     const controller = new AbortController();
     active.current = controller;
+    setPhase(request.offline ? '모의 답변 준비 중…' : '서버 설정 확인 중…');
     setStatus('loading');
     setMessages(prev => prev.filter(m => m.id !== request.answerId));
     let answer = '';
@@ -40,20 +68,28 @@ export function useChat() {
         await new Promise(resolve => setTimeout(resolve, 400));
         if (active.current !== controller) return;
         if (failNext) { setFailNext(false); throw new Error('모의 연결 오류가 발생했어요.'); }
-        if (request.body.question === previewQuestion) {
+        if (request.body.image || request.body.history.some(t => t.image)) {
+          append(request.body.mode === '힌트' ? '**모의 사진 힌트** · 사진 속 조건을 먼저 찾아보세요.' : '**모의 사진 답변** · 사진을 받았어요. 실제 분석에서는 문제 조건과 수식을 읽고 단계별로 설명해요.');
+        } else if (request.body.question === previewQuestion) {
           for (let i = 0; i < previewAnswer.length; i += 16) {
             if (active.current !== controller) return;
             append(previewAnswer.slice(i, i + 16));
             await new Promise(resolve => setTimeout(resolve, 65));
           }
         } else {
-          append(replyTo(request.body.question, request.sample, request.body.mode));
+          append(replyTo(request.body.question, false, request.body.mode));
         }
       } else {
-        await streamChat(request.body, controller.signal, append);
+        await streamChat(request.body, controller.signal, append, () => new Promise<boolean>(resolve => {
+          if (controller.signal.aborted) { resolve(false); return; }
+          Alert.alert('유료 AI 요청', '질문과 최근 대화 문맥(첨부된 문제 사진 포함)을 OpenAI에 보내면 토큰 비용이 발생합니다. 이번 요청을 전송할까요?', [
+            { text: '취소', style: 'cancel', onPress: () => resolve(false) },
+            { text: '동의하고 전송', onPress: () => resolve(true) },
+          ], { cancelable: true, onDismiss: () => resolve(false) });
+        }), msg => { if (active.current === controller) setPhase(msg); });
       }
       if (active.current !== controller) return;
-      history.current = [...request.body.history, { role: 'user' as const, content: request.body.question },
+      history.current = [...request.body.history, { role: 'user' as const, content: request.body.question || '첨부한 문제 사진', image: request.body.image },
         { role: 'assistant' as const, content: answer.slice(0, 4000) }].slice(-12);
       pending.current = null;
       setStatus('idle');
@@ -69,12 +105,13 @@ export function useChat() {
     }
   }
   function send() {
-    if (pending.current || (!draft.trim() && !sample)) return;
-    const message: Message = { id: ++sequence.current, role: 'user', text: draft.trim(), sample };
-    const question = [sample ? sampleQuestion : '', message.text].filter(Boolean).join('\n');
-    pending.current = { body: { question, mode, history: history.current }, answerId: ++sequence.current, offline, sample };
+    if (pending.current || picking || (!draft.trim() && !photo)) return;
+    const message: Message = { id: ++sequence.current, role: 'user', text: draft.trim(), photo: photo ?? undefined };
+    // 새 사진이 있으면 이전 사진 픽셀은 제외하고, 후속 질문에는 최근 사진 한 장만 포함한다.
+    const context = photo ? history.current.map(({ role, content }) => ({ role, content })) : history.current;
+    pending.current = { body: { question: message.text, mode, history: context, image: photo?.uri.slice('data:image/jpeg;base64,'.length) }, answerId: ++sequence.current, offline };
     setMessages(previous => [...previous, message]);
-    setDraft(''); setSample(false);
+    setDraft(''); setPhoto(null);
     void respond();
   }
   function cancel() {
@@ -85,14 +122,14 @@ export function useChat() {
   }
   function reset() {
     cancel(); history.current = [];
-    setMessages([]); setSample(false); setDraft('');
+    pickerId.current++; setMessages([]); setPhoto(null); setDraft('');
   }
   function setOffline(value: boolean) {
     // 기기 내 연습 문맥을 서버로 전송하지 않는다.
     history.current = [];
     changeOffline(value);
   }
-  return { messages, draft, setDraft, mode, setMode, sample, setSample, status, error, offline, setOffline,
+  return { messages, draft, setDraft, mode, setMode, photo, setPhoto, choosePhoto, picking, phase, status, error, offline, setOffline,
     send, retry: respond, reset, cancel, failNext, setFailNext };
 }
 export type ChatState = ReturnType<typeof useChat>;

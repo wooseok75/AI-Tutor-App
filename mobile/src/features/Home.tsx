@@ -9,7 +9,7 @@ export function Home({ start }: { start: (photo: boolean, draft?: string) => voi
     <Pressable accessibilityRole="button" onPress={() => start(true)} style={({ pressed }) => [s.photo, pressed && s.pressed]}>
       <View style={s.actionTop}><Icon name="camera" tint="#fff" size={31} /><Icon name="arrow" tint="#fff" /></View>
       <Text style={s.photoTitle}>사진으로 질문하기</Text>
-      <Text style={s.photoSub}>예시 문제 사진으로 연습해 보세요.</Text>
+      <Text style={s.photoSub}>문제를 촬영하거나 갤러리에서 선택하세요.</Text>
     </Pressable>
     <Pressable accessibilityRole="button" onPress={() => start(false)} style={({ pressed }) => [s.textAction, pressed && s.pressed]}>
       <Icon name="pen" /><Text style={s.textTitle}>텍스트로 질문하기</Text><Icon name="arrow" />

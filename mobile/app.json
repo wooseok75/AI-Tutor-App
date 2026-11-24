@@ -6,6 +6,11 @@
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "light",
+    "plugins": [["expo-image-picker", {
+      "photosPermission": "질문할 문제 사진을 선택하기 위해 사진 접근이 필요합니다.",
+      "cameraPermission": "문제를 촬영하기 위해 카메라 접근이 필요합니다.",
+      "microphonePermission": false
+    }]],
     "ios": {
       "supportsTablet": true
     },

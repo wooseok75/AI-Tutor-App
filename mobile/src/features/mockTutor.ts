@@ -1,5 +1,5 @@
 export type Mode = '풀이' | '힌트';
-export type Message = { id: number; role: 'user' | 'tutor'; text: string; sample?: boolean };
+export type Message = { id: number; role: 'user' | 'tutor'; text: string; photo?: import('./photoPolicy').Photo };
 export const sampleQuestion = '2x + 3 = 11에서 x의 값은?';
 export const exampleQuestions = [sampleQuestion, '영어에서 주어와 동사는 어떻게 찾나요?'];
 

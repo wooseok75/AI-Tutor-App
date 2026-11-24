@@ -1,9 +1,12 @@
 import json
+import base64
+from io import BytesIO
 import unittest
 from unittest.mock import patch
 
 import httpx2
 import openai
+from PIL import Image
 
 from app import tutor
 from app.main import app
@@ -49,8 +52,67 @@ class TutorTests(unittest.IsolatedAsyncioTestCase):
             patch.dict("os.environ", {"TUTOR_PROVIDER": "openai", "OPENAI_MODEL": "test", "OPENAI_API_KEY": "test-only"}),
             patch.object(openai, "AsyncOpenAI", return_value=sdk),
         ):
-            response = await self.client.post("/chat", json=self.body)
+            response = await self.client.post("/chat", json=self.body, headers={"x-tutor-approved": "yes"})
+        self.assertEqual(response.status_code, 200)
         return [json.loads(line) for line in response.text.splitlines()]
+
+    @staticmethod
+    def photo():
+        buf = BytesIO()
+        exif = Image.Exif()
+        exif[270] = "private metadata"
+        Image.new("RGB", (80, 40), "white").save(buf, "JPEG", exif=exif)
+        return base64.b64encode(buf.getvalue()).decode()
+
+    async def test_photo_only_with_text_and_followup(self):
+        photo = self.photo()
+        cases = [
+            {"image": photo},
+            {"image": photo, "question": "3번만 풀어 줘"},
+            {"question": "그래프를 다시 봐 줘", "history": [{"role": "user", "content": "첨부한 문제 사진", "image": photo}]},
+        ]
+        for fields in cases:
+            self.body = {"mode": "힌트", **fields}
+            def handler(req):
+                body = json.loads(req.content)
+                self.assertEqual(body["model"], "test-vision")
+                parts = next(t["content"] for t in body["input"] if isinstance(t["content"], list))
+                self.assertEqual(parts[0]["type"], "input_text")
+                self.assertEqual(parts[1]["type"], "input_image")
+                self.assertEqual(parts[1]["detail"], "high")
+                jpg = base64.b64decode(parts[1]["image_url"].split(",", 1)[1])
+                self.assertNotIn(b"private metadata", jpg)
+                self.assertEqual(Image.open(BytesIO(jpg)).size, (80, 40))
+                return httpx2.Response(200, headers={"content-type": "text/event-stream"},
+                    text='data: {"type":"response.completed","response":{"usage":{"input_tokens":95,"output_tokens":10}}}\n\n')
+            with patch.dict("os.environ", {"OPENAI_VISION_MODEL": "test-vision"}), self.assertLogs("uvicorn.error") as logs:
+                events = await self.sdk_response(handler)
+            self.assertEqual(events[-1]["type"], "done")
+            self.assertIn("input_tokens=95 output_tokens=10", logs.output[-1])
+            self.assertNotIn(photo, str(logs.output))
+        response = await self.client.post("/chat", json={"mode": "풀이", "image": photo})
+        text = "".join(json.loads(s).get("text", "") for s in response.text.splitlines())
+        self.assertIn("모의", text)
+
+    async def test_photo_errors_and_paid_consent(self):
+        self.body = {"mode": "풀이", "image": self.photo()}
+        with patch.dict("os.environ", {"TUTOR_PROVIDER": "openai"}):
+            self.assertEqual((await self.client.get("/chat/config")).json(), {"paid": True})
+            self.assertEqual((await self.client.post("/chat", json=self.body)).status_code, 428)
+        for handler in [lambda req: httpx2.Response(400, text="private image detail"),
+                        lambda req: httpx2.Response(503)]:
+            events = await self.sdk_response(handler)
+            self.assertEqual(events[-1]["type"], "error")
+            self.assertNotIn("private image detail", str(events))
+        def disconnected(req):
+            raise httpx2.ConnectError("offline", request=req)
+        self.assertIn("연결", (await self.sdk_response(disconnected))[-1]["message"])
+        invalid = {"mode": "힌트", "image": "not-a-jpeg"}
+        response = await self.client.post("/chat", json=invalid)
+        self.assertEqual(response.status_code, 422)
+        self.assertNotIn(invalid["image"], response.text)
+        with patch.object(tutor, "BODY_LIMIT", 20):
+            self.assertEqual((await self.client.post("/chat", json=self.body)).status_code, 413)
 
     async def test_sdk_stream_usage(self):
         def handler(req):

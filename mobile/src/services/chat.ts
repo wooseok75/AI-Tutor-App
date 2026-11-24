@@ -1,19 +1,31 @@
 import { fetch } from 'expo/fetch';
 import type { Mode } from '../features/mockTutor';
 
-export type Turn = { role: 'user' | 'assistant'; content: string };
-export type Question = { question: string; mode: Mode; history: Turn[] };
+export type Turn = { role: 'user' | 'assistant'; content: string; image?: string };
+export type Question = { question: string; mode: Mode; history: Turn[]; image?: string };
 
 // 줄 단위로 디코딩하여 조각난 이벤트와 한 번에 수신한 여러 이벤트를 모두 처리한다.
-export async function streamChat(question: Question, signal: AbortSignal, delta: (text: string) => void) {
+export async function streamChat(question: Question, signal: AbortSignal, delta: (text: string) => void,
+  confirmPaid: () => Promise<boolean>, phase: (message: string) => void) {
   const base = process.env.EXPO_PUBLIC_API_BASE_URL?.trim().replace(/\/$/, '');
   if (!base) throw new Error('모바일 .env에 PC의 서버 주소를 설정해 주세요.');
+  const config = await fetch(base + '/chat/config', { signal });
+  if (!config.ok) throw new Error('사진 질문을 지원하는 백엔드를 실행해 주세요.');
+  const { paid } = await config.json();
+  if (typeof paid !== 'boolean') throw new Error('서버의 과금 설정을 확인할 수 없어요.');
+  if (paid && !(await confirmPaid())) throw new Error('유료 전송을 취소했어요.');
+  if (signal.aborted) throw new Error('전송을 취소했어요.');
+  const hasPhoto = !!question.image || question.history.some(t => !!t.image);
+  phase(hasPhoto ? '사진 전송 중…' : '질문 전송 중…');
   const response = await fetch(base + '/chat', {
-    method: 'POST', signal, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(question),
+    method: 'POST', signal, headers: { 'Content-Type': 'application/json', 'X-Tutor-Approved': paid ? 'yes' : 'no' }, body: JSON.stringify(question),
   });
+  phase(hasPhoto ? '사진 분석 중…' : '답변 생성 중…');
   if (!response.ok) {
     if (response.status === 429) throw new Error('분당 질문 한도에 도달했어요. 잠시 후 다시 시도해 주세요.');
     if (response.status === 503) throw new Error('튜터 서버 설정을 확인해 주세요.');
+    if (response.status === 413) throw new Error('사진이 너무 커요. 문제 부분만 잘라 다시 보내 주세요.');
+    if (response.status === 422) throw new Error('사진이나 질문 형식을 확인해 주세요.');
     throw new Error('서버가 질문을 처리하지 못했어요.');
   }
   const reader = response.body?.getReader();
