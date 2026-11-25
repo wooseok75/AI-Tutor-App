@@ -1,0 +1,141 @@
+import { useMemo, useState } from 'react';
+import { Alert, Image, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { PhotoPreview } from '../components/PhotoPreview';
+import { TutorAnswer } from '../components/TutorAnswer';
+import { color } from '../components/ui';
+import type { ChatState } from '../features/useChat';
+import type { Message } from '../features/mockTutor';
+import { restore, type Summary } from '../history/store';
+import { analyzeNote } from './detail';
+import { filterNotes, revision, states, verified, type Note, type Passage } from './model';
+import * as store from './store';
+
+function Button({text,press,selected=false,disabled=false}:{text:string;press():void;selected?:boolean;disabled?:boolean}) {
+  return <Pressable accessibilityRole="button" accessibilityState={{selected,disabled}} disabled={disabled}
+    style={[s.button,selected && s.selected,disabled && {opacity:0.55}]} onPress={press}>
+    <Text style={s.link}>{text}</Text></Pressable>;
+}
+function remove(chat:ChatState,note:Note,after?:()=>void) {
+  Alert.alert('오답노트에서 삭제할까요?', '이 노트의 메모와 복습 상태가 삭제돼요. 원본 학습 기록과 사진은 계속 볼 수 있어요.', [
+    {text:'취소',style:'cancel'},{text:'노트 삭제',style:'destructive',onPress:()=>chat.manageNote(()=>{store.deleteNote(note.id);after?.();})}]);
+}
+function Bubble({m}:{m:Message}) {
+  return <View style={s.card}><Text style={s.meta}>{m.role==='user'?'나':'AI 튜터'} · #{m.id}
+    {m.inputs?.includes('voice')?' · 음성 입력':''}{m.role==='tutor' && m.mode==='풀이'?' · 저장된 풀이':''}
+    {m.status==='cancelled'?' · 생성 중단':m.status==='failed'?' · 생성 실패':''}</Text>
+    {m.photo && <PhotoPreview photo={m.photo}/>}
+    {m.missingPhoto && <Text>사진을 열 수 없어요.</Text>}
+    {!!m.text && (m.role==='user'?<Text selectable>{m.text}</Text>:<TutorAnswer text={m.text} streaming={false}/>)}</View>;
+}
+export function Notebook({chat,id,open,close,resume}:{chat:ChatState;id:string|null;open(id:string):void;close():void;resume(id:string):void}) {
+  const [query,setQuery]=useState(''),[subject,setSubject]=useState(''),[state,setState]=useState('');
+  const [stars,setStars]=useState(false),[sort,setSort]=useState('최근 저장순');
+  const rows=chat.notes.flatMap(note=>{
+    const session=chat.items.find(s=>s.id===note.session);
+    return session?[{note,session}]:[];
+  });
+  const current=rows.find(r=>r.note.id===id);
+  if (current) return <Detail key={current.note.id} {...current} chat={chat} close={close} resume={resume}/>;
+  const visible=filterNotes(rows,query,subject,state,stars,sort);
+  return <ScrollView contentContainerStyle={s.page} keyboardShouldPersistTaps="handled">
+    <Text accessibilityRole="header" style={s.title}>오답노트 · {rows.length}</Text>
+    {!rows.length ? <Text>AI 과외나 학습 기록에서 다시 보고 싶은 문제를 저장해 보세요.</Text> : <>
+      <TextInput style={s.input} accessibilityLabel="오답노트 검색" placeholder="제목 또는 핵심 개념 검색" value={query} onChangeText={setQuery}/>
+      <View style={s.row}>{['',...new Set(rows.map(r=>r.session.subject||'미분류'))].map(v=><Button key={v} text={v||'전체 과목'} selected={subject===v} press={()=>setSubject(v)}/>)}</View>
+      <View style={s.row}>{['',...states].map(v=><Button key={v} text={v||'전체 상태'} selected={state===v} press={()=>setState(v)}/>)}</View>
+      <View style={s.row}><Button text="★ 즐겨찾기" selected={stars} press={()=>setStars(!stars)}/>
+        {['최근 저장순','최근 복습순','오래된 순'].map(v=><Button key={v} text={v} selected={sort===v} press={()=>setSort(v)}/>)}</View>
+      {!visible.length && <Text>조건에 맞는 노트가 없어요.</Text>}
+      {visible.map(({note,session})=><View key={note.id} style={s.card}>
+        <Pressable accessibilityRole="button" onPress={()=>open(note.id)} style={s.cardBody}>
+          {!!session.thumbnail && <Image source={{uri:session.thumbnail}} style={s.thumb}/>}
+          <View style={{flex:1,gap:4}}><Text style={s.heading}>{note.favorite?'★ ':''}{note.title||session.title}</Text>
+            <Text style={s.meta}>{[session.subject||'미분류',session.unit,note.state].filter(Boolean).join(' · ')}</Text>
+            <Text>{session.reviewConcept?'복습 개념 · '+session.reviewConcept:'복습 개념 미정'}</Text>
+            <Text style={s.meta}>{new Date(note.saved).toLocaleDateString('ko-KR')} 저장</Text></View>
+        </Pressable><View style={s.row}><Button text={note.favorite?'★ 즐겨찾기 해제':'☆ 즐겨찾기'} press={()=>chat.manageNote(()=>store.star(note.id))}/>
+          <Button text="노트 삭제" press={()=>remove(chat,note)}/></View>
+      </View>)}
+    </>}
+  </ScrollView>;
+}
+
+function Detail({note,session,chat,close,resume}:{note:Note;session:Summary;chat:ChatState;close():void;resume(id:string):void}) {
+  const [title,setTitle]=useState(note.title||session.title),[memo,setMemo]=useState(note.memo);
+  const [busy,setBusy]=useState(false),[notice,setNotice]=useState(''),[evidenceId,setEvidenceId]=useState<number|null>(null);
+  const [all,showAll]=useState(false);
+  const saved=useMemo(()=>{try{return restore(session.id);}catch{return null;}},[session]);
+  if (!saved) return <View style={s.page}><Text>학습 기록을 읽지 못했어요.</Text><Button text="목록으로" press={close}/></View>;
+  const {messages,analyses}=saved;
+  const observations=verified(messages,analyses);
+  const first=messages[0], photo=messages.find(m=>m.photo)?.photo;
+  const latest=messages.at(-1);
+  const fresh=note.revision===revision(messages);
+  let passages:Passage[]=[];
+  try {
+    const parsed=JSON.parse(note.detail || '[]');
+    if (Array.isArray(parsed)) passages=parsed.filter(p=>p && Number.isInteger(p.id) && Number.isInteger(p.start) && Number.isInteger(p.end) && typeof p.section==='string');
+  } catch { /* 원본 기록은 계속 열람할 수 있다. */ }
+  const unique=(values:string[])=>[...new Set(values)].join(', ');
+  async function analyze() {
+    if (busy) return;
+    setBusy(true);setNotice('');
+    try {
+      await analyzeNote(note,chat.offline,chat.failNext);
+      if (chat.offline && chat.failNext) chat.setFailNext(false);
+      chat.refresh();
+    } catch {
+      if (chat.offline && chat.failNext) chat.setFailNext(false);
+      setNotice('상세 분석을 완료하지 못했어요. 저장된 기록은 그대로예요. 다시 시도해 주세요.');
+    } finally {setBusy(false);}
+  }
+  return <ScrollView contentContainerStyle={s.page} keyboardShouldPersistTaps="handled" automaticallyAdjustKeyboardInsets>
+    <View style={s.row}><Button text="‹ 목록" press={close}/><Button text="이어서 과외하기" press={()=>resume(session.id)}/></View>
+    <Text accessibilityRole="header" style={s.title}>{note.title||session.title}</Text>
+    <Text style={s.meta}>{[session.subject||'미분류',session.unit,session.solved?'해결 완료':'학습 중'].filter(Boolean).join(' · ')}</Text>
+    <Text style={s.heading}>원본 문제</Text>{!!first?.text && <Text selectable>{first.text}</Text>}
+    {photo && <PhotoPreview photo={photo}/>}
+    <Text style={s.heading}>나의 학습 분석</Text>
+    {!observations.some(o=>o.data.error_type!=='분석 근거 부족') && <Text>아직 오답 원인을 판단할 근거가 부족합니다. 추가 학습을 통해 어려운 개념을 확인할 수 있습니다.</Text>}
+    {observations.map(({answer,data,evidence})=><View key={answer} style={s.card}>
+      <Text style={s.heading}>{data.error_type==='분석 근거 부족'?'학습 관찰':data.error_type}</Text>
+      <Text style={s.meta}>{data.confidence} · {data.state}</Text>
+      {!!data.understood.length && <Text>이해한 개념 · {data.understood.join(', ')}</Text>}
+      {!!data.suspected.length && <Text>어려웠을 수 있는 개념 · {data.suspected.join(', ')}</Text>}
+      {data.error_type!=='분석 근거 부족' && !!messages.find(m=>m.id===answer)?.text &&
+        <View><Text style={s.meta}>당시 과외 설명 · #{answer}</Text>
+          <TutorAnswer text={messages.find(m=>m.id===answer)!.text} streaming={false}/></View>}
+      {!!data.review.length && <Text>다시 볼 개념 · {data.review.join(', ')}</Text>}
+      {evidence.map((e,i)=><Button key={i} text={`#${e.message_id} “${e.quote}” · 근거 대화 보기`} press={()=>setEvidenceId(evidenceId===e.message_id?null:e.message_id)}/>)}
+      {evidenceId!==null && evidence.some(e=>e.message_id===evidenceId) && messages.filter(m=>m.id===evidenceId||m.id===evidenceId+1).map(m=><Bubble key={m.id} m={m}/>)}
+    </View>)}
+    <Text style={s.heading}>핵심 개념과 학습 요약</Text>
+    <Text>{unique(observations.flatMap(o=>o.data.core))||'확인된 핵심 개념이 아직 없어요.'}</Text>
+    {note.detail && <Text style={s.meta}>{new Date(note.refreshed!).toLocaleString('ko-KR')} · 메시지 #{note.basis} 기준{fresh?'':' · 이후 대화 변경됨'}</Text>}
+    {passages.map((p,i)=>{
+      const m=messages.find(m=>m.id===p.id);
+      return m && <View key={i} style={s.card}><Text style={s.meta}>{p.section} · 기존 대화 #{p.id}</Text>
+        <TutorAnswer text={m.text.slice(p.start,p.end)} streaming={false}/></View>;
+    })}
+    <Button text={busy?'분석 중…':fresh?'최신 분석이 저장되어 있어요':note.detail?'분석 갱신':'AI 상세 분석'} press={analyze}
+      disabled={busy||fresh||!latest||latest.status==='pending'}/>
+    {!!notice && <Text accessibilityLiveRegion="polite">{notice}</Text>}
+    <Button text={all?'전체 대화 접기':`전체 과외 대화 보기 · ${messages.length}개 메시지`} press={()=>showAll(!all)}/>
+    {all && messages.map(m=><Bubble key={m.id} m={m}/>)}
+    <Text style={s.heading}>복습 관리</Text>
+    <Text style={s.meta}>마지막 복습 · {note.reviewed?new Date(note.reviewed).toLocaleString('ko-KR'):'아직 없음'}</Text>
+    <View style={s.row}>{states.map(v=><Button key={v} text={v} selected={v===note.state} press={()=>chat.manageNote(()=>store.review(note.id,v))}/>)}</View>
+    <Button text={note.favorite?'★ 즐겨찾기 해제':'☆ 즐겨찾기 추가'} press={()=>chat.manageNote(()=>store.star(note.id))}/>
+    <TextInput accessibilityLabel="노트 제목" maxLength={80} value={title} onChangeText={setTitle} style={s.input}/>
+    <TextInput accessibilityLabel="복습 메모" placeholder="다음에 기억할 내용을 적어 보세요" multiline maxLength={4000} value={memo} onChangeText={setMemo} style={s.input}/>
+    <Button text="제목·메모 저장" press={()=>chat.manageNote(()=>{store.editNote(note.id,title,memo);setNotice('제목과 메모를 저장했어요.');})}/>
+    <Button text="오답노트에서 삭제" press={()=>remove(chat,note,close)}/>
+  </ScrollView>;
+}
+const s=StyleSheet.create({
+  page:{padding:20,gap:12},row:{flexDirection:'row',flexWrap:'wrap',gap:4},title:{fontSize:27,fontWeight:'800',color:color.ink},
+  heading:{fontSize:17,fontWeight:'700',color:color.ink},meta:{fontSize:13,color:color.muted},link:{color:color.blue,fontWeight:'600'},
+  button:{paddingHorizontal:10,paddingVertical:9,alignSelf:'flex-start',borderRadius:10},selected:{backgroundColor:color.pale},
+  card:{borderColor:color.line,borderWidth:1,borderRadius:14,padding:12,gap:8},cardBody:{flexDirection:'row',gap:12},
+  thumb:{width:64,height:64,borderRadius:8},input:{padding:12,backgroundColor:color.pale,borderRadius:10,color:color.ink},
+});

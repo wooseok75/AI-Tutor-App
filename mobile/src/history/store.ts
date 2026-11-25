@@ -2,7 +2,7 @@ import { openDatabaseSync, type SQLiteDatabase } from 'expo-sqlite';
 import { Directory, File, Paths } from 'expo-file-system';
 import { sha256 } from '@noble/hashes/sha2.js';
 import { bytesToHex, utf8ToBytes } from '@noble/hashes/utils.js';
-import { schemaV1, orphanAttachments } from './schema';
+import { schemaV1, schemaV2, orphanAttachments } from './schema';
 import { readAnalysis, type LearningAnalysis } from '../features/learning';
 import type { Message, Mode } from '../features/mockTutor';
 import type { Photo } from '../features/photoPolicy';
@@ -14,15 +14,16 @@ function fileFor(hash: string) {
 }
 let connection: SQLiteDatabase | undefined;
 // 마이그레이션과 강제 종료 복구는 DB를 처음 열 때 한 번만 실행한다.
-function db() {
+export function db() {
   if (connection) return connection;
   const d = openDatabaseSync('learning.db');
   try {
     d.execSync('PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL; PRAGMA secure_delete=ON;');
     const version = d.getFirstSync<{user_version:number}>('PRAGMA user_version')!.user_version;
-    if (version > 1) throw new Error('앱을 업데이트해 주세요.');
+    if (version > 2) throw new Error('앱을 업데이트해 주세요.');
     d.withTransactionSync(() => {
       if (!version) d.execSync(schemaV1);
+      if (version < 2) d.execSync(schemaV2);
       d.runSync("UPDATE messages SET status='cancelled' WHERE status='pending'");
     });
     collectFiles(d);
@@ -58,13 +59,15 @@ export function photoPixels(photo: Photo) {
   if (bytesToHex(sha256(utf8ToBytes(data))) + '.jpg' !== f.name) throw new Error('저장된 사진이 손상됐어요. 사진을 다시 첨부해 주세요.');
   return data;
 }
-export type Summary = { id:string; title:string; updated:number; solved:number; thumbnail:string|null; subject:string; unit:string; concepts:string };
+export type Summary = { id:string; title:string; updated:number; solved:number; thumbnail:string|null; subject:string; unit:string; concepts:string; noteId:string|null; reviewConcept:string|null };
 export function summaries() {
-  return db().getAllSync<Summary>(`SELECT s.*, (SELECT attachment FROM messages WHERE session=s.id AND attachment IS NOT NULL ORDER BY id LIMIT 1) thumbnail,
+  return db().getAllSync<Summary>(`SELECT s.*, n.id noteId,
+    (SELECT json_extract(data,'$.review[0]') FROM learning_analyses WHERE session=s.id AND json_extract(data,'$.review[0]') IS NOT NULL ORDER BY answer DESC LIMIT 1) reviewConcept,
+    (SELECT attachment FROM messages WHERE session=s.id AND attachment IS NOT NULL ORDER BY id LIMIT 1) thumbnail,
     COALESCE((SELECT json_extract(data,'$.subject') FROM learning_analyses WHERE session=s.id AND json_extract(data,'$.subject')<>'' ORDER BY answer DESC LIMIT 1),'') subject,
     COALESCE((SELECT json_extract(data,'$.unit') FROM learning_analyses WHERE session=s.id AND json_extract(data,'$.unit')<>'' ORDER BY answer DESC LIMIT 1),'') unit,
     COALESCE((SELECT group_concat(json_extract(data,'$.core')||json_extract(data,'$.understood')||json_extract(data,'$.suspected')||json_extract(data,'$.review')) FROM learning_analyses WHERE session=s.id),'') concepts
-    FROM learning_sessions s ORDER BY updated DESC, id`).map(r => ({...r, thumbnail:r.thumbnail ? fileFor(r.thumbnail).uri : null}));
+    FROM learning_sessions s LEFT JOIN wrong_notes n ON s.id=n.session ORDER BY s.updated DESC, s.id`).map(r => ({...r, thumbnail:r.thumbnail ? fileFor(r.thumbnail).uri : null}));
 }
 export function beginTurn(session:string, m:Message, mode:Mode, offline:boolean) {
   const d = db(), now = Date.now();

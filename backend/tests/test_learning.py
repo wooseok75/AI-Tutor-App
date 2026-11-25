@@ -60,6 +60,32 @@ class LearningTests(unittest.IsolatedAsyncioTestCase):
                 sdk.assert_not_called()
         self.assertEqual(response.json(), analysis.unknown().model_dump())
 
+    async def test_notebook_mock_and_consent(self):
+        packet = {"sources": [{"id": 1, "role": "user", "text": "통분이 뭐야?"}], "concepts": [], "evidence": []}
+        with patch.object(openai, "AsyncOpenAI") as sdk:
+            response = await self.http.post("/notebook/detail", json=packet)
+            self.assertEqual(response.json()["picks"], [{"section": "문제의 핵심", "id": 1, "quote": "통분이 뭐야?"}])
+            with patch.dict(os.environ, TUTOR_PROVIDER="openai"):
+                self.assertEqual((await self.http.post("/notebook/detail", json=packet)).status_code, 428)
+            sdk.assert_not_called()
+
+    async def test_notebook_returns_only_existing_passages(self):
+        packet = {"sources": [{"id": 1, "role": "user", "text": "식을 적었어요."}], "concepts": [], "evidence": []}
+        for section, quote, expected in [("문제의 핵심", "식을 적었어요.", 200), ("첫 어려움", "식을 적었어요.", 502),
+                                        ("풀이 과정", "전체 정답을 새로 생성", 502)]:
+            def handler(req):
+                data = json.loads(req.content)
+                self.assertEqual(data["text"]["format"]["type"], "json_schema")
+                self.assertFalse(data["store"])
+                out = json.dumps({"picks": [{"section": section, "id": 1, "quote": quote}]})
+                return httpx2.Response(200, json={"status": "completed", "output": [{"type": "message", "role": "assistant",
+                    "content": [{"type": "output_text", "text": out, "annotations": []}]}]})
+            sdk = openai.AsyncOpenAI(api_key="test-only", base_url="http://test.invalid",
+                                     http_client=httpx2.AsyncClient(transport=httpx2.MockTransport(handler)))
+            with patch.dict(os.environ, TUTOR_PROVIDER="openai", OPENAI_API_KEY="test-only", OPENAI_MODEL="test"), patch.object(openai, "AsyncOpenAI", return_value=sdk):
+                response = await self.http.post("/notebook/detail", json=packet, headers={"x-tutor-approved": "yes"})
+            self.assertEqual(response.status_code, expected)
+
     async def test_sdk_schema_evidence_validation_and_failure(self):
         for case in ("valid", "assistant", "fabricated", "malformed", "offline"):
             seen = []

@@ -20,11 +20,12 @@ export function Recent({chat,open,all}:{chat:ChatState;open(id:string):void;all(
     {!chat.items.length && <Text style={s.info}>첫 질문을 보내면 여기에 저장돼요.</Text>}
     {chat.items.slice(0,3).map(item=><Row key={item.id} item={item} open={()=>open(item.id)}/>)}</View>;
 }
-export function History({chat,open,close}:{chat:ChatState;open(id:string):void;close():void}) {
+export function History({chat,open,close,openNote}:{chat:ChatState;open(id:string):void;close():void;openNote(id:string):void}) {
   const [query,setQuery]=useState(''), [subject,setSubject]=useState(''), [editing,edit]=useState(''), [name,setName]=useState('');
   const items=chat.items.filter(i=>(!subject||i.subject===subject) && (i.title+' '+i.concepts).toLowerCase().includes(query.trim().toLowerCase()));
   function confirmDelete(id?:string) {
-    Alert.alert(id?'이 학습 기록을 삭제할까요?':'전체 학습 기록을 삭제할까요?', '대화·분석과 더 이상 사용하지 않는 문제 사진이 삭제돼요. 복구할 수 없어요.', [
+    const linked=id ? chat.items.some(i=>i.id===id && i.noteId) : chat.notes.length>0;
+    Alert.alert(id?'이 학습 기록을 삭제할까요?':'전체 학습 기록을 삭제할까요?', (linked?'연결된 오답노트와 메모도 함께 삭제돼요. ':'')+'대화·분석과 더 이상 사용하지 않는 문제 사진이 삭제돼요. 복구할 수 없어요.', [
       {text:'취소',style:'cancel'},{text:id?'삭제':'전체 삭제',style:'destructive',onPress:()=>chat.remove(id)}]);
   }
   return <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={s.page}>
@@ -38,6 +39,7 @@ export function History({chat,open,close}:{chat:ChatState;open(id:string):void;c
         <Action label={editing===item.id?'제목 저장':'제목 수정'} press={()=>{if(editing===item.id){if(name.trim()){chat.rename(item.id,name);edit('');}}else{edit(item.id);setName(item.title);}}}/>
         <Action label={item.solved?'학습 중으로':'해결 완료로'} press={()=>chat.markSolved(item.id,!item.solved)}/>
         <Action label="삭제" press={()=>confirmDelete(item.id)}/>
+        <Action label={item.noteId?'오답노트에 저장됨 · 열기':'오답노트에 저장'} press={()=>item.noteId?openNote(item.noteId):chat.saveNote(item.id)}/>
       </View></View>)}
     {!items.length && <Text style={s.info}>표시할 학습 기록이 없어요.</Text>}
     {!!chat.items.length && <Action label="전체 학습 기록 삭제" press={()=>confirmDelete()}/>}

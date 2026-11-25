@@ -1,10 +1,12 @@
 from fastapi import FastAPI
 from .tutor import router
 from .speech import router as speech_router
+from .notebook import router as notebook_router
 
 app = FastAPI(title="AI 튜터 API")
 app.include_router(router)
 app.include_router(speech_router)
+app.include_router(notebook_router)
 
 
 @app.get("/health")

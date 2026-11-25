@@ -8,7 +8,7 @@ import { type ChatState } from './useChat';
 import { PhotoPreview } from '../components/PhotoPreview';
 import { useVoice } from './voice/useVoice';
 
-export function Chat({ chat, voiceEntry, history }: { chat: ChatState; voiceEntry: boolean; history():void }) {
+export function Chat({ chat, voiceEntry, history, openNote }: { chat: ChatState; voiceEntry: boolean; history():void; openNote(id:string):void }) {
   const voice = useVoice(chat.offline, chat.failNext, () => chat.setFailNext(false), chat.addTranscript);
   const voiceBusy = voice.stage !== 'idle';
   const list = useRef<ComponentRef<typeof ScrollView>>(null);
@@ -32,6 +32,10 @@ export function Chat({ chat, voiceEntry, history }: { chat: ChatState; voiceEntr
           ...(chat.canSolve ? [{ text: '풀이 모드', onPress: () => chat.setMode('풀이') }] : []),
         ])}><Text style={s.selectedText}>더보기</Text></Pressable>
       <IconButton name="plus" label="새 학습 시작" disabled={voiceBusy} onPress={newChat} /></View>
+    {chat.current && <Pressable style={s.choice} accessibilityRole="button" onPress={()=>{
+      const item=chat.current!;
+      if (item.noteId) openNote(item.noteId); else chat.saveNote(item.id);
+    }}><Text accessibilityLiveRegion="polite" style={s.selectedText}>{chat.current.noteId?'오답노트에 저장됨 · 열기':'오답노트에 저장'}</Text></Pressable>}
     <ScrollView ref={list} style={s.flex} contentContainerStyle={s.thread} keyboardShouldPersistTaps="handled" onLayout={scrollToLatest} onContentSizeChange={scrollToLatest}>
       {!messages.length && <View style={s.intro}><Icon name="spark" size={30} /><Text style={s.introTitle}>어디에서 막혔나요?</Text><Text style={s.body}>문제를 입력하거나 문제 사진을 첨부해 보세요.</Text></View>}
       {!messages.length && chat.offline && <Pressable accessibilityRole="button" onPress={() => chat.setDraft(previewQuestion)} style={s.choice}><Text style={s.selectedText}>수식 예시 입력</Text></Pressable>}

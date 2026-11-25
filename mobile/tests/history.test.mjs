@@ -9,6 +9,8 @@ import ts from 'typescript';
 import * as schema from '../src/history/schema.ts';
 import * as learning from '../src/features/learning.ts';
 import { sessionContext } from '../src/history/context.ts';
+import { asPassages, filterNotes, mockPicks, revision, selectPacket, verified } from '../src/notebook/model.ts';
+import * as noteModel from '../src/notebook/model.ts';
 
 // 네이티브 바인딩만 데스크톱 SQLite와 임시 디렉터리로 교체한다. 쿼리는 실제 저장소 모듈에서 실행한다.
 function device(t) {
@@ -41,6 +43,13 @@ function device(t) {
   const require=createRequire(import.meta.url);
   const source=fs.readFileSync(new URL('../src/history/store.ts',import.meta.url),'utf8');
   const js=ts.transpile(source,{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022});
+  function notebook(repo) {
+    const code=fs.readFileSync(new URL('../src/notebook/store.ts',import.meta.url),'utf8');
+    const api={};
+    new Function('require','exports',ts.transpile(code,{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}))(
+      name=>name==='../history/store'?repo:require(name),api);
+    return api;
+  }
   function boot(){
     if(sql?.isOpen) sql.close();
     const api={};
@@ -48,8 +57,80 @@ function device(t) {
     return api;
   }
   t.after(()=>{if(sql?.isOpen)sql.close();fs.rmSync(tmp,{recursive:true,force:true});});
-  return {boot,dir:path.join(tmp,'learning-images'),sql:()=>sql};
+  return {boot,notebook,dir:path.join(tmp,'learning-images'),sql:()=>sql};
 }
+test('5단계 DB 업그레이드, 노트 저장·복원과 두 종류의 삭제',t=>{
+  const d=device(t);
+  let repo=d.boot();
+  repo.beginTurn('session',{id:1,text:'통분이 뭐야?',role:'user',inputs:['text']},'힌트',true);
+  repo.saveReply('session',2,'분모를 같게 만들어요.','complete','힌트');
+  d.sql().exec('DROP TABLE wrong_notes; PRAGMA user_version=1');
+  repo=d.boot();
+  let notes=d.notebook(repo);
+  assert.equal(repo.summaries()[0].title,'통분이 뭐야?');
+  assert.equal(d.sql().prepare('PRAGMA user_version').get().user_version,2);
+  notes.saveNote('session');notes.saveNote('session');
+  assert.equal(notes.listNotes().length,1);
+  const {id}=notes.listNotes()[0];
+  notes.review(id,'복습 완료');notes.star(id);notes.editNote(id,'내 제목','메모');
+  const {messages,analyses}=repo.restore('session');
+  assert.deepEqual(verified(messages,analyses),[]);
+  const packet=selectPacket(messages,analyses);
+  assert.deepEqual(packet.evidence,[]);
+  const picks=mockPicks(packet);
+  assert.ok(!picks.some(p=>p.section==='첫 어려움'));
+  const excerpts=asPassages(picks,packet,messages);
+  notes.cache(id,2,revision(messages),excerpts);
+  assert.throws(()=>asPassages([{section:'풀이 과정',id:2,quote:'새로 만든 정답'}],packet,messages));
+  repo=d.boot();notes=d.notebook(repo);
+  const saved=notes.listNotes()[0];
+  assert.equal(saved.memo,'메모');assert.equal(saved.title,'내 제목');
+  assert.equal(saved.state,'복습 완료');assert.equal(saved.favorite,1);assert.ok(saved.reviewed);
+  assert.deepEqual(JSON.parse(saved.detail),excerpts);
+  assert.equal(saved.revision,revision(repo.restore('session').messages));
+  assert.equal(repo.summaries()[0].solved,0);
+  repo.beginTurn('session',{id:3,text:'다른 질문',inputs:['text']},'힌트',true);
+  assert.notEqual(saved.revision,revision(repo.restore('session').messages));
+  const rows=[{note:saved,session:{...repo.summaries()[0],concepts:'분수',subject:'수학'}}];
+  for (const term of ['내 제목','분수']) assert.equal(filterNotes(rows,term,'수학','복습 완료',true,'최근 복습순').length,1);
+  assert.equal(filterNotes(rows,'','과학','','','오래된 순').length,0);
+  notes.deleteNote(id);assert.equal(repo.restore('session').messages.length,4);
+  notes.saveNote('session'); repo.removeSessions('session'); assert.deepEqual(notes.listNotes(),[]);
+});
+test('상세 분석 서비스는 중복 호출을 막고 실패 시 이전 결과를 보존한다', async t=>{
+  const d=device(t),repo=d.boot(),notes=d.notebook(repo);
+  repo.beginTurn('s',{id:1,text:'1/2+1/3=2/5',inputs:['text']},'힌트',false);
+  repo.saveReply('s',2,'통분부터 확인해요.','complete','힌트');
+  const values=repo.restore('s').messages.map(m=>({id:m.id,role:m.role==='user'?'user':'assistant',content:m.text}));
+  repo.saveAnalysis('s',2,learning.practiceAnalysis(values));
+  notes.saveNote('s');
+  const note=notes.listNotes()[0];
+  let requests=0, fail=false;
+  const fetch=async(url,options)=>{
+    if(url.endsWith('/config'))return {ok:true,json:async()=>({paid:false})};
+    requests++;
+    const body=JSON.parse(options.body);
+    assert.deepEqual(body.evidence,[1]);
+    assert.equal(body.observations[0].error_type,'기본 개념 이해 부족');
+    return {ok:!fail,json:async()=>({picks:mockPicks(body)})};
+  };
+  const api={};
+  const js=ts.transpile(fs.readFileSync(new URL('../src/notebook/detail.ts',import.meta.url),'utf8'),
+    {module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022});
+  const deps={'react-native':{},'expo/fetch':{fetch},'../history/store':repo,'./model':noteModel,'./store':notes};
+  new Function('require','exports','process',js)(name=>deps[name],api,{env:{EXPO_PUBLIC_API_BASE_URL:'http://test.invalid'}});
+  await Promise.all([api.analyzeNote(note,false,false),api.analyzeNote(note,false,false)]);
+  const cached=notes.listNotes()[0];
+  assert.ok(cached.detail);assert.equal(requests,1);
+  await api.analyzeNote(note,false,false);assert.equal(requests,1);
+  repo.beginTurn('s',{id:3,text:'다시 풀어 볼게요',inputs:['text']},'힌트',false);
+  repo.saveReply('s',4,'해 보세요.','complete','힌트');fail=true;
+  await assert.rejects(api.analyzeNote(note,false,false));
+  assert.equal(notes.listNotes()[0].detail,cached.detail);
+  assert.equal(notes.listNotes()[0].basis,2);
+  await api.analyzeNote(note,true,false);assert.equal(requests,2);
+  assert.equal(notes.listNotes()[0].basis,4);
+});
 test('재실행, 분석 근거, 공유 사진과 세션별 삭제, 중단 복구',t=>{
   const d=device(t);
   let repo=d.boot();

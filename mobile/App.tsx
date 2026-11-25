@@ -2,10 +2,12 @@ import { useCallback, useEffect, useState } from 'react';
 import { BackHandler, Keyboard, KeyboardAvoidingView, Platform, ScrollView, StyleSheet, Switch, Text, View } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
-import { color, Icon, TabBar, tabs, type Tab } from './src/components/ui';
+import { color, TabBar, tabs, type Tab } from './src/components/ui';
 import { Home } from './src/features/Home';
 import { Chat } from './src/features/Chat';
 import { History, Recent } from './src/history/History';
+import { Notebook } from './src/notebook/Notebook';
+import { touch } from './src/notebook/store';
 import { useChat } from './src/features/useChat';
 import { sweepRecordings } from './src/features/voice/native';
 import { ParentSettings } from './src/features/parental/ParentSettings';
@@ -17,6 +19,10 @@ function TutorApp() {
   const [keyboard, setKeyboard] = useState(false);
   const chat = useChat();
   const [showHistory, setShowHistory] = useState(false);
+  const [noteId,setNoteId]=useState<string|null>(null);
+  function openNote(id:string) {
+    chat.manageNote(()=>{touch(id);setNoteId(id);setShowHistory(false);setTab('book');});
+  }
   function resume(id:string) {
     if (chat.openSession(id)) { setShowHistory(false); setVoiceEntry(false); setTab('chat'); }
   }
@@ -49,12 +55,13 @@ function TutorApp() {
   useEffect(() => {
     const back = BackHandler.addEventListener('hardwareBackPress', () => {
       if (showHistory) { setShowHistory(false); return true; }
+      if (tab==='book' && noteId) { setNoteId(null); return true; }
       if (tab === 'home') return false;
       setTab('home');
       return true;
     });
     return () => back.remove();
-  }, [tab, showHistory]);
+  }, [tab, showHistory, noteId]);
   function start(photo: boolean, draft?: string) {
     chat.reset();
     setVoiceEntry(false);
@@ -67,17 +74,17 @@ function TutorApp() {
     <StatusBar style="dark" />
     <SafeAreaView style={s.frame} edges={keyboard && tab === 'chat' ? ['top', 'left', 'right'] : ['top', 'bottom', 'left', 'right']}>
       {!!chat.storageError && <Text accessibilityRole="button" onPress={chat.refresh} style={s.body}>{chat.storageError} · 다시 확인</Text>}
-      {showHistory && <History chat={chat} open={resume} close={()=>setShowHistory(false)}/>}
+      {showHistory && <History chat={chat} open={resume} openNote={openNote} close={()=>setShowHistory(false)}/>}
       {!showHistory && tab === 'home' && <Home start={start} voice={() => { chat.reset(); setVoiceEntry(true); setTab('chat'); }}>
         <Recent chat={chat} open={resume} all={()=>setShowHistory(true)}/></Home>}
-      {!showHistory && tab === 'chat' && <Chat chat={chat} voiceEntry={voiceEntry} history={()=>setShowHistory(true)} />}
-      {!showHistory && (tab === 'book' || tab === 'user') && <ScrollView contentContainerStyle={s.page} keyboardShouldPersistTaps="handled" automaticallyAdjustKeyboardInsets>
+      {!showHistory && tab === 'chat' && <Chat chat={chat} voiceEntry={voiceEntry} openNote={openNote} history={()=>setShowHistory(true)} />}
+      {!showHistory && tab==='book' && <Notebook chat={chat} id={noteId} open={openNote} close={()=>setNoteId(null)} resume={resume}/>}
+      {!showHistory && tab === 'user' && <ScrollView contentContainerStyle={s.page} keyboardShouldPersistTaps="handled" automaticallyAdjustKeyboardInsets>
         <Text accessibilityRole="header" style={s.title}>{tabs[tab]}</Text>
-        {tab === 'book' ? <View style={s.card}><Icon name="book" size={28} /><Text style={s.heading}>저장된 문제가 없어요</Text><Text style={s.body}>오답노트 저장은 대화 기록 기능과 함께 제공할 예정이에요.</Text></View> :
-          <View style={s.card}><Text style={s.heading}>대화 설정</Text><View style={s.row}><Text style={s.label}>기기 내 모의 답변</Text><Switch accessibilityLabel="기기 내 모의 답변" disabled={chat.status !== 'idle'} value={chat.offline} onValueChange={chat.setOffline} /></View><View style={s.row}><Text style={s.label}>다음 답변에서 오류 재현</Text><Switch disabled={!chat.offline} accessibilityLabel="다음 답변에서 오류 재현" value={chat.failNext} onValueChange={chat.setFailNext} /></View><Text style={s.body}>기기 내 모의 답변을 켜면 서버 연결 없이 연습할 수 있어요.</Text></View>}
+          <View style={s.card}><Text style={s.heading}>대화 설정</Text><View style={s.row}><Text style={s.label}>기기 내 모의 답변</Text><Switch accessibilityLabel="기기 내 모의 답변" disabled={chat.status !== 'idle'} value={chat.offline} onValueChange={chat.setOffline} /></View><View style={s.row}><Text style={s.label}>다음 답변에서 오류 재현</Text><Switch disabled={!chat.offline} accessibilityLabel="다음 답변에서 오류 재현" value={chat.failNext} onValueChange={chat.setFailNext} /></View><Text style={s.body}>기기 내 모의 답변을 켜면 서버 연결 없이 연습할 수 있어요.</Text></View>
         {tab === 'user' && <ParentSettings policy={policy} failed={failed} reload={loadPolicy} submit={updatePolicy} />}
       </ScrollView>}
-      {!showHistory && !(tab === 'chat' && keyboard) && <TabBar tab={tab} select={setTab} />}
+      {!showHistory && !(tab === 'chat' && keyboard) && <TabBar tab={tab} select={next=>{setNoteId(null);setTab(next);}} />}
     </SafeAreaView>
   </KeyboardAvoidingView>;
 }

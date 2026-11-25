@@ -22,3 +22,14 @@ CREATE INDEX message_photo ON messages(attachment);
 PRAGMA user_version=1;`;
 
 export const orphanAttachments = 'DELETE FROM attachments WHERE NOT EXISTS (SELECT 1 FROM messages WHERE attachment=hash)';
+
+export const schemaV2 = `
+CREATE TABLE wrong_notes (
+  id TEXT PRIMARY KEY NOT NULL DEFAULT (lower(hex(randomblob(16)))),
+  session TEXT NOT NULL UNIQUE REFERENCES learning_sessions(id) ON DELETE CASCADE,
+  title TEXT NOT NULL DEFAULT '', saved INTEGER NOT NULL, reviewed INTEGER,
+  state TEXT NOT NULL DEFAULT '복습 전' CHECK(state IN ('복습 전','복습 중','복습 완료')),
+  memo TEXT NOT NULL DEFAULT '', favorite INTEGER NOT NULL DEFAULT 0,
+  detail TEXT, basis INTEGER, revision TEXT, generated INTEGER, refreshed INTEGER
+);
+PRAGMA user_version=2;`;

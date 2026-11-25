@@ -8,6 +8,8 @@ import { randomUUID } from 'expo-crypto';
 import { appendTranscript } from './voice/session';
 import { confirmedQuestion } from './question';
 import * as records from '../history/store';
+import * as notebook from '../notebook/store';
+import type { Note } from '../notebook/model';
 import { sessionContext } from '../history/context';
 import { practiceAnalysis, undecided, type LearningAnalysis, type LearningTurn } from './learning';
 import { previewAnswer, previewQuestion } from './renderSample';
@@ -42,10 +44,11 @@ export function useChat() {
   const history = useRef<Turn[]>([]);
   const session = useRef('');
   const [items,setItems] = useState<records.Summary[]>([]);
+  const [notes,setNotes] = useState<Note[]>([]);
   const [storageError,setStorageError] = useState('');
   const [selectedPhotoId,selectPhotoId] = useState<number | null>(null);
   function refresh() {
-    try { setItems(records.summaries()); setStorageError(''); }
+    try { setItems(records.summaries()); setNotes(notebook.listNotes()); setStorageError(''); }
     catch { setStorageError('학습 기록을 읽을 수 없어요. 저장 공간을 확인하고 다시 시도해 주세요.'); }
   }
   useEffect(refresh, []);
@@ -288,6 +291,7 @@ export function useChat() {
     changeOffline(value);
   }
   return { items, storageError, refresh, openSession, current:items.find(i=>i.id===session.current), selectedPhotoId,selectPhotoId,
+    notes, manageNote:manage, saveNote:(sessionId:string)=>manage(()=>notebook.saveNote(sessionId)),
     rename:(id:string,title:string)=>manage(()=>records.rename(id,title)), markSolved:(id:string,yes:boolean)=>manage(()=>records.markSolved(id,yes)),
     remove:(id?:string)=>manage(()=>{if (!id || id===session.current) reset(); records.removeSessions(id);}),
     messages, analyses, draft, setDraft, addTranscript, mode, setMode, canSolve, allowSolution, photo, setPhoto, choosePhoto, picking, phase, status, error, offline, setOffline,
