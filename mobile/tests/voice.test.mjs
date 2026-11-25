@@ -4,6 +4,13 @@ import { appendTranscript, voiceSession, MAX_SECONDS } from '../src/features/voi
 import { confirmedQuestion } from '../src/features/question.ts';
 import { practiceAnalysis } from '../src/features/learning.ts';
 import { permittedMode } from '../src/features/mockTutor.ts';
+import { voiceFailure } from '../src/features/voice/diagnostics.ts';
+
+test('전사 진단은 단계와 네트워크 원인을 보존하고 원문 및 경로는 제외한다', () => {
+  const message = voiceFailure('서버 연결', 'speechProvider', '서버 설정 확인', new TypeError('Network request failed: /private/recording'), 503).message;
+  assert.match(message, /서버 연결.*503.*Network request failed/);
+  assert.doesNotMatch(message, /private|recording/);
+});
 
 function fixture(overrides = {}) {
   const events = [];

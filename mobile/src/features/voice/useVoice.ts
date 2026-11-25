@@ -4,19 +4,22 @@ import { requestRecordingPermissionsAsync } from 'expo-audio';
 import { createCapture } from './native';
 import { voiceSession, type VoiceResult, type VoiceStage } from './session';
 import { speechProvider, transcribe } from '../../services/speech';
+import { voiceFailure } from './diagnostics';
 
 let owner: ReturnType<typeof voiceSession> | null = null;
-function confirmRecording(provider: VoiceResult['provider'], signal: AbortSignal): Promise<boolean> {
+function confirmRecording(provider: VoiceResult['provider'], signal: AbortSignal): Promise<VoiceResult['provider'] | false> {
   const message = provider === 'device' ? '기기 안에서만 녹음하고 예시 문장을 입력해요.' :
     provider === 'mock' ? '녹음 파일을 연결된 FastAPI 서버로 보내 모의 전사를 확인해요.' :
-    '녹음 파일을 FastAPI 서버를 통해 OpenAI에 보내며 음성 길이에 따라 비용이 발생해요. 이번 녹음을 전송할까요?';
+    '무료 서버 모의 전사는 FastAPI에서 예시 문장을 반환해요. 유료 전사는 녹음을 OpenAI에 보내며 음성 길이에 따라 비용이 발생해요.';
   return new Promise(resolve => {
     const cancel = () => done(false);
-    function done(value: boolean) { signal.removeEventListener('abort', cancel); resolve(value); }
+    function done(value: VoiceResult['provider'] | false) { signal.removeEventListener('abort', cancel); resolve(value); }
     if (signal.aborted) return done(false);
     signal.addEventListener('abort', cancel);
     Alert.alert(provider === 'openai' ? '유료 음성인식' : '모의 음성인식', message, [
-      { text: '취소', style: 'cancel', onPress: cancel }, { text: '동의하고 녹음', onPress: () => done(true) },
+      { text: '취소', style: 'cancel', onPress: cancel },
+      ...(provider === 'openai' ? [{ text: '무료 서버 모의 전사', onPress: () => done('mock') }] : []),
+      { text: provider === 'openai' ? '유료 전사에 동의' : '동의하고 녹음', onPress: () => done(provider) },
     ], { cancelable: true, onDismiss: cancel });
   });
 }
@@ -48,11 +51,15 @@ export function useVoice(offline: boolean, fail: boolean, consumeFailure: () => 
       async prepare(signal) {
         currentSignal = signal;
         if (!offline) provider = await speechProvider(signal);
-        if (!await confirmRecording(provider, signal) || signal.aborted) return false;
+        const selected = await confirmRecording(provider, signal);
+        if (!selected || signal.aborted) return false;
+        provider = selected;
         requestingPermission.current = true;
         try {
-          const permission = await requestRecordingPermissionsAsync();
-          if (!permission.granted) throw new Error(permission.canAskAgain ? '음성 질문을 사용하려면 마이크 접근을 허용해 주세요.' : '기기 설정에서 마이크 권한을 허용해 주세요.');
+          const permission = await requestRecordingPermissionsAsync().catch(e => {
+            throw voiceFailure('마이크 권한', 'requestRecordingPermissionsAsync', '기기의 마이크 권한 상태를 확인해 주세요.', e);
+          });
+          if (!permission.granted) throw voiceFailure('마이크 권한', 'requestRecordingPermissionsAsync', permission.canAskAgain ? '마이크 접근을 허용해 주세요.' : '기기 설정에서 마이크 권한을 허용해 주세요.');
         } finally { requestingPermission.current = false; }
         return AppState.currentState === 'active';
       },

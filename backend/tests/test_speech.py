@@ -66,6 +66,14 @@ class SpeechTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual((await self.post(data)).status_code, 429)
             sdk.assert_not_called()
 
+    async def test_mock_recording_on_openai_server(self):
+        with patch.dict(os.environ, TUTOR_PROVIDER="openai", STT_PROVIDER="openai"), patch.object(openai, "AsyncOpenAI") as sdk:
+            self.assertEqual((await self.http.get("/speech/config")).json()["provider"], "openai")
+            result = await self.post(fixture(), **{"x-stt-mock": "yes", "x-stt-approved": "no"})
+            self.assertEqual(result.status_code, 200)
+            self.assertEqual(result.json()["provider"], "mock")
+            sdk.assert_not_called()
+
     async def test_sdk_transport_only(self):
         data = fixture()
         terms = " · ".join(speech.TERMS)

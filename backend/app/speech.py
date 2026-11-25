@@ -70,7 +70,7 @@ def config():
 
 @router.post("/transcriptions")
 async def transcribe(request: Request):
-    provider = config()["provider"]
+    provider = "mock" if request.headers.get("x-stt-mock") == "yes" else config()["provider"]
     if provider == "openai" and request.headers.get("x-stt-approved") != "yes":
         raise HTTPException(428, "유료 음성 전송 동의가 필요해요.")
     if provider == "openai" and not os.getenv("OPENAI_API_KEY"):
