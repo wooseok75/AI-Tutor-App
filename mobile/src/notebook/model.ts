@@ -27,6 +27,53 @@ export function verified(messages: Message[], analyses: Record<number, LearningA
       m.role === 'user' && m.id === e.message_id && m.text.includes(e.quote))),
   })).filter(a => a.data.confidence !== '근거 부족' && a.evidence.length && a.evidence.length === a.data.evidence.length);
 }
+type Observation = ReturnType<typeof verified>[number];
+type ConceptCard = {
+  name: string;
+  errors: Set<LearningAnalysis['error_type']>;
+  review: Set<string>;
+  evidence: Map<number, string>;
+  history: Observation[];
+  latest: Observation;
+  lastDifficulty: Observation;
+  understood: boolean;
+};
+
+function conceptName(name: string) {
+  return name.normalize('NFC').trim().replace(/\s+/g, ' ');
+}
+
+// 세션 내 응답 ID 순으로 읽고, 그 개념을 직접 언급한 유효 관찰만 상태에 반영한다.
+export function conceptCards(observations: Observation[]) {
+  const cards = new Map<string, ConceptCard>();
+  for (const observation of [...observations].sort((a, b) => a.answer - b.answer)) {
+    const { data, evidence } = observation;
+    const suspected = new Set(data.suspected.map(conceptName).filter(Boolean));
+    const understood = new Set(data.understood.map(conceptName).filter(Boolean));
+    for (const name of new Set([...suspected, ...understood])) {
+      const difficulty = suspected.has(name) && data.error_type !== '분석 근거 부족';
+      let card = cards.get(name);
+      if (!difficulty && (!card || !understood.has(name))) continue;
+      if (!card) {
+        card = { name, errors: new Set(), review: new Set(), evidence: new Map(),
+          history: [], latest: observation, lastDifficulty: observation, understood: false };
+        cards.set(name, card);
+      }
+      card.latest = observation;
+      card.understood = !difficulty;
+      card.history.push(observation);
+      if (difficulty) {
+        card.lastDifficulty = observation;
+        card.errors.add(data.error_type);
+        data.review.map(conceptName).filter(Boolean).forEach(value => card.review.add(value));
+      }
+      for (const e of evidence) card.evidence.set(e.message_id, e.quote);
+    }
+  }
+  return [...cards.values()];
+}
+export type WeakConcept = ReturnType<typeof conceptCards>[number];
+
 export function selectPacket(messages: Message[], analyses: Record<number, LearningAnalysis>): Packet {
   const observations = verified(messages, analyses);
   const ids = new Set<number>();

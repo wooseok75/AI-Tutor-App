@@ -59,6 +59,47 @@ function device(t) {
   t.after(()=>{if(sql?.isOpen)sql.close();fs.rmSync(tmp,{recursive:true,force:true});});
   return {boot,notebook,dir:path.join(tmp,'learning-images'),sql:()=>sql};
 }
+test('같은 개념을 한 카드로 읽고 반복 발화·오류 유형·분석 이력을 보존한다',t=>{
+  const d=device(t), repo=d.boot(), notes=d.notebook(repo);
+  const fraction='1/2+1/3=2/5';
+  const evidence=(message_id,quote)=>({message_id,quote});
+  const difficulty={...learning.undecided(),suspected:['통분'],review:['통분'],
+    confidence:'잠정적 판단',state:'복습 중',error_type:'기본 개념 이해 부족'};
+  function turn(id,text,analysis) {
+    repo.beginTurn('s',{id,text,inputs:['text']},'힌트',true);
+    repo.saveReply('s',id+1,'과외 설명','complete','힌트');
+    repo.saveAnalysis('s',id+1,analysis);
+  }
+  function cards() {
+    const {messages,analyses}=repo.restore('s');
+    return noteModel.conceptCards(verified(messages,analyses));
+  }
+  turn(1,fraction,{...difficulty,evidence:[evidence(1,fraction)]});
+  notes.saveNote('s');
+  turn(3,fraction,{...difficulty,suspected:[' 통분 '],confidence:'충분한 근거',
+    evidence:[evidence(1,fraction),evidence(3,fraction)]});
+  assert.equal(cards().length,1);
+  const [fractionCard]=cards();
+  assert.deepEqual([...fractionCard.evidence.keys()],[1,3]);
+  assert.equal(fractionCard.latest.data.confidence,'충분한 근거');
+  assert.deepEqual([...fractionCard.review],['통분']);
+  turn(5,'다른 계산',{...difficulty,error_type:'계산 실수',evidence:[evidence(5,'다른 계산')]});
+  turn(7,'이항 시도',{...difficulty,suspected:['이항'],review:['이항'],evidence:[evidence(7,'이항')]});
+  assert.deepEqual(cards().map(c=>c.name),['통분','이항']);
+  assert.equal(cards()[0].latest.answer,6);
+  assert.deepEqual([...cards()[0].errors],['기본 개념 이해 부족','계산 실수']);
+  turn(9,'분모를 6으로 맞췄어',{...learning.undecided(),understood:['통분'],solved:true,state:'해결',
+    confidence:'충분한 근거',evidence:[evidence(9,'분모를 6으로')]});
+  turn(11,'다시 질문',{...difficulty,evidence:[evidence(11,'없는 문구')]});
+  const [updated,other]=cards();
+  assert.equal(updated.understood,true);
+  assert.equal(updated.latest.data.state,'해결');
+  assert.deepEqual(updated.history.map(o=>o.answer),[2,4,6,10]);
+  assert.deepEqual([...updated.evidence.keys()],[1,3,5,9]);
+  assert.equal(other.understood,false);
+  assert.equal(notes.listNotes().length,1);
+  assert.equal(Object.keys(repo.restore('s').analyses).length,6);
+});
 test('5단계 DB 업그레이드, 노트 저장·복원과 두 종류의 삭제',t=>{
   const d=device(t);
   let repo=d.boot();

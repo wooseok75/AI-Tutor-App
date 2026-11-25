@@ -7,7 +7,7 @@ import type { ChatState } from '../features/useChat';
 import type { Message } from '../features/mockTutor';
 import { restore, type Summary } from '../history/store';
 import { analyzeNote } from './detail';
-import { filterNotes, revision, states, verified, type Note, type Passage } from './model';
+import { conceptCards, filterNotes, revision, states, verified, type WeakConcept, type Note, type Passage } from './model';
 import * as store from './store';
 
 function Button({text,press,selected=false,disabled=false}:{text:string;press():void;selected?:boolean;disabled?:boolean}) {
@@ -60,14 +60,42 @@ export function Notebook({chat,id,open,close,resume}:{chat:ChatState;id:string|n
   </ScrollView>;
 }
 
+function ConceptCard({card, messages}: {card: WeakConcept; messages: Message[]}) {
+  const [showEvidence, setShowEvidence] = useState(false);
+  const [showHistory, setShowHistory] = useState(false);
+  const { latest, lastDifficulty } = card;
+  const example = lastDifficulty.evidence.at(-1)?.quote;
+  const explanation = messages.find(m=>m.role==='tutor' && m.id===lastDifficulty.answer)?.text;
+  const state = card.understood ? `이해 확인 · ${latest.data.state}` : latest.data.state;
+  return <View style={s.card}>
+    <Text accessibilityRole="header" style={s.heading}>{card.name}</Text>
+    <Text style={s.meta}>{latest.data.confidence} · {state}</Text>
+    <Text>오류 유형 · {[...card.errors].join(', ')}</Text>
+    <Text>최근 어려움 · {lastDifficulty.data.error_type}{example ? ` (“${example}”)` : ''}</Text>
+    {!!explanation && <TutorAnswer text={explanation} streaming={false}/>}
+    {card.review.size > 0 && <Text>다시 볼 개념 · {[...card.review].join(', ')}</Text>}
+    <Button text={`근거 대화 ${showEvidence ? '접기' : '보기'} · ${card.evidence.size}개`}
+      selected={showEvidence} press={()=>setShowEvidence(!showEvidence)}/>
+    {showEvidence && messages.filter(m=>m.role==='user' ? card.evidence.has(m.id) : card.evidence.has(m.id-1))
+      .map(m=><Bubble key={m.id} m={m}/>)}
+    <Button text={`분석 이력 ${showHistory ? '접기' : '보기'} · ${card.history.length}회`}
+      selected={showHistory} press={()=>setShowHistory(!showHistory)}/>
+    {showHistory && card.history.map(({answer,data,evidence})=><View key={answer}>
+      <Text style={s.meta}>응답 #{answer} · {data.state} · {data.confidence}</Text>
+      <Text>{data.error_type} · 근거 {[...new Set(evidence.map(e=>e.message_id))].map(id=>`#${id}`).join(', ')}</Text>
+    </View>)}
+  </View>;
+}
+
 function Detail({note,session,chat,close,resume}:{note:Note;session:Summary;chat:ChatState;close():void;resume(id:string):void}) {
   const [title,setTitle]=useState(note.title||session.title),[memo,setMemo]=useState(note.memo);
-  const [busy,setBusy]=useState(false),[notice,setNotice]=useState(''),[evidenceId,setEvidenceId]=useState<number|null>(null);
+  const [busy,setBusy]=useState(false),[notice,setNotice]=useState('');
   const [all,showAll]=useState(false);
   const saved=useMemo(()=>{try{return restore(session.id);}catch{return null;}},[session]);
   if (!saved) return <View style={s.page}><Text>학습 기록을 읽지 못했어요.</Text><Button text="목록으로" press={close}/></View>;
   const {messages,analyses}=saved;
   const observations=verified(messages,analyses);
+  const cards=conceptCards(observations);
   const first=messages[0], photo=messages.find(m=>m.photo)?.photo;
   const latest=messages.at(-1);
   const fresh=note.revision===revision(messages);
@@ -96,19 +124,10 @@ function Detail({note,session,chat,close,resume}:{note:Note;session:Summary;chat
     <Text style={s.heading}>원본 문제</Text>{!!first?.text && <Text selectable>{first.text}</Text>}
     {photo && <PhotoPreview photo={photo}/>}
     <Text style={s.heading}>나의 학습 분석</Text>
-    {!observations.some(o=>o.data.error_type!=='분석 근거 부족') && <Text>아직 오답 원인을 판단할 근거가 부족합니다. 추가 학습을 통해 어려운 개념을 확인할 수 있습니다.</Text>}
-    {observations.map(({answer,data,evidence})=><View key={answer} style={s.card}>
-      <Text style={s.heading}>{data.error_type==='분석 근거 부족'?'학습 관찰':data.error_type}</Text>
-      <Text style={s.meta}>{data.confidence} · {data.state}</Text>
-      {!!data.understood.length && <Text>이해한 개념 · {data.understood.join(', ')}</Text>}
-      {!!data.suspected.length && <Text>어려웠을 수 있는 개념 · {data.suspected.join(', ')}</Text>}
-      {data.error_type!=='분석 근거 부족' && !!messages.find(m=>m.id===answer)?.text &&
-        <View><Text style={s.meta}>당시 과외 설명 · #{answer}</Text>
-          <TutorAnswer text={messages.find(m=>m.id===answer)!.text} streaming={false}/></View>}
-      {!!data.review.length && <Text>다시 볼 개념 · {data.review.join(', ')}</Text>}
-      {evidence.map((e,i)=><Button key={i} text={`#${e.message_id} “${e.quote}” · 근거 대화 보기`} press={()=>setEvidenceId(evidenceId===e.message_id?null:e.message_id)}/>)}
-      {evidenceId!==null && evidence.some(e=>e.message_id===evidenceId) && messages.filter(m=>m.id===evidenceId||m.id===evidenceId+1).map(m=><Bubble key={m.id} m={m}/>)}
-    </View>)}
+    {cards.length===0 && <Text>아직 오답 원인을 판단할 근거가 부족합니다. 추가 학습을 통해 어려운 개념을 확인할 수 있습니다.</Text>}
+    {cards.map(card=><ConceptCard key={card.name} card={card} messages={messages}/>)}
+    {cards.length===0 && observations.some(o=>o.data.understood.length>0) &&
+      <Text>이해한 개념 · {unique(observations.flatMap(o=>o.data.understood))}</Text>}
     <Text style={s.heading}>핵심 개념과 학습 요약</Text>
     <Text>{unique(observations.flatMap(o=>o.data.core))||'확인된 핵심 개념이 아직 없어요.'}</Text>
     {note.detail && <Text style={s.meta}>{new Date(note.refreshed!).toLocaleString('ko-KR')} · 메시지 #{note.basis} 기준{fresh?'':' · 이후 대화 변경됨'}</Text>}
