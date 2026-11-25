@@ -1,6 +1,6 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Alert, Keyboard } from 'react-native';
-import { type Message, type Mode, replyTo } from './mockTutor';
+import { type Message, type Mode, permittedMode, replyTo } from './mockTutor';
 import { pickPhoto } from './photos';
 import type { Photo } from './photoPolicy';
 import { streamChat, type Question, type Turn } from '../services/chat';
@@ -15,7 +15,9 @@ export function useChat() {
   const [phase, setPhase] = useState('');
   const pickerId = useRef(0);
   const selecting = useRef(false);
-  const [mode, setMode] = useState<Mode>('풀이');
+  const [mode, changeMode] = useState<Mode>('힌트');
+  const solutionAllowed = useRef(false);
+  const [canSolve, setCanSolve] = useState(false);
   const [offline, changeOffline] = useState(false);
   const [status, setStatus] = useState<'idle' | 'loading' | 'error'>('idle');
   const [error, setError] = useState('');
@@ -24,6 +26,25 @@ export function useChat() {
   const active = useRef<AbortController | null>(null);
   const history = useRef<Turn[]>([]);
   const sequence = useRef(0);
+  // 설정을 읽기 전과 잠금 중에는 메뉴·전송·재시도가 같은 권한을 사용한다.
+  const allowSolution = useCallback((allowed: boolean) => {
+    solutionAllowed.current = allowed;
+    setCanSolve(allowed);
+    if (allowed) return;
+    changeMode('힌트');
+    if (pending.current?.body.mode === '풀이') {
+      if (active.current) {
+        active.current.abort();
+        active.current = null;
+        setStatus('error');
+        setError('풀이 모드가 잠겼어요. AI 과외 모드로 다시 시도할 수 있어요.');
+      }
+      pending.current.body = { ...pending.current.body, mode: '힌트' };
+    }
+  }, []);
+  function setMode(value: Mode) {
+    changeMode(permittedMode(value, solutionAllowed.current));
+  }
   useEffect(() => () => { active.current?.abort(); active.current = null; pickerId.current++; }, []);
 
   async function selectPhoto(camera: boolean) {
@@ -50,6 +71,7 @@ export function useChat() {
   async function respond() {
     const request = pending.current;
     if (!request || active.current) return;
+    request.body = { ...request.body, mode: permittedMode(request.body.mode, solutionAllowed.current) };
     const controller = new AbortController();
     active.current = controller;
     setPhase(request.offline ? '모의 답변 준비 중…' : '서버 설정 확인 중…');
@@ -109,7 +131,7 @@ export function useChat() {
     const message: Message = { id: ++sequence.current, role: 'user', text: draft.trim(), photo: photo ?? undefined };
     // 새 사진이 있으면 이전 사진 픽셀은 제외하고, 후속 질문에는 최근 사진 한 장만 포함한다.
     const context = photo ? history.current.map(({ role, content }) => ({ role, content })) : history.current;
-    pending.current = { body: { question: message.text, mode, history: context, image: photo?.uri.slice('data:image/jpeg;base64,'.length) }, answerId: ++sequence.current, offline };
+    pending.current = { body: { question: message.text, mode: permittedMode(mode, solutionAllowed.current), history: context, image: photo?.uri.slice('data:image/jpeg;base64,'.length) }, answerId: ++sequence.current, offline };
     setMessages(previous => [...previous, message]);
     setDraft(''); setPhoto(null);
     void respond();
@@ -129,7 +151,7 @@ export function useChat() {
     history.current = [];
     changeOffline(value);
   }
-  return { messages, draft, setDraft, mode, setMode, photo, setPhoto, choosePhoto, picking, phase, status, error, offline, setOffline,
+  return { messages, draft, setDraft, mode, setMode, canSolve, allowSolution, photo, setPhoto, choosePhoto, picking, phase, status, error, offline, setOffline,
     send, retry: respond, reset, cancel, failNext, setFailNext };
 }
 export type ChatState = ReturnType<typeof useChat>;

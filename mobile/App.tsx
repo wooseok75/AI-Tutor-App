@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { BackHandler, Keyboard, KeyboardAvoidingView, Platform, ScrollView, StyleSheet, Switch, Text, View } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
@@ -6,11 +6,33 @@ import { color, Icon, TabBar, tabs, type Tab } from './src/components/ui';
 import { Home } from './src/features/Home';
 import { Chat } from './src/features/Chat';
 import { useChat } from './src/features/useChat';
+import { ParentSettings } from './src/features/parental/ParentSettings';
+import { devicePolicy } from './src/features/parental/devicePolicy';
+import { PinError, type Action, type PolicyView } from './src/features/parental/policy';
 
 function TutorApp() {
   const [tab, setTab] = useState<Tab>('home');
   const [keyboard, setKeyboard] = useState(false);
   const chat = useChat();
+  const [policy, setPolicy] = useState<PolicyView | null>(null);
+  const [failed, setFailed] = useState(false);
+  const { allowSolution } = chat;
+  const publish = useCallback((value: PolicyView | null) => {
+    allowSolution(value !== null && !value.locked);
+    setPolicy(value); setFailed(value === null);
+  }, [allowSolution]);
+  const loadPolicy = useCallback(async () => {
+    setFailed(false);
+    try { publish(await devicePolicy.load()); } catch { publish(null); }
+  }, [publish]);
+  useEffect(() => { void loadPolicy(); }, [loadPolicy]);
+  async function updatePolicy(action: Action, current: string, next: string) {
+    try { publish(await devicePolicy.apply(action, current, next)); }
+    catch (error) {
+      if (!(error instanceof PinError)) publish(null);
+      throw error;
+    }
+  }
   useEffect(() => {
     const show = Keyboard.addListener(Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow', () => setKeyboard(true));
     const hide = Keyboard.addListener(Platform.OS === 'ios' ? 'keyboardWillHide' : 'keyboardDidHide', () => setKeyboard(false));
@@ -35,10 +57,11 @@ function TutorApp() {
     <SafeAreaView style={s.frame} edges={keyboard && tab === 'chat' ? ['top', 'left', 'right'] : ['top', 'bottom', 'left', 'right']}>
       {tab === 'home' && <Home start={start} />}
       {tab === 'chat' && <Chat chat={chat} />}
-      {(tab === 'book' || tab === 'user') && <ScrollView contentContainerStyle={s.page}>
+      {(tab === 'book' || tab === 'user') && <ScrollView contentContainerStyle={s.page} keyboardShouldPersistTaps="handled" automaticallyAdjustKeyboardInsets>
         <Text accessibilityRole="header" style={s.title}>{tabs[tab]}</Text>
         {tab === 'book' ? <View style={s.card}><Icon name="book" size={28} /><Text style={s.heading}>저장된 문제가 없어요</Text><Text style={s.body}>오답노트 저장은 대화 기록 기능과 함께 제공할 예정이에요.</Text></View> :
           <View style={s.card}><Text style={s.heading}>대화 설정</Text><View style={s.row}><Text style={s.label}>기기 내 모의 답변</Text><Switch accessibilityLabel="기기 내 모의 답변" disabled={chat.status !== 'idle'} value={chat.offline} onValueChange={chat.setOffline} /></View><View style={s.row}><Text style={s.label}>다음 답변에서 오류 재현</Text><Switch disabled={!chat.offline} accessibilityLabel="다음 답변에서 오류 재현" value={chat.failNext} onValueChange={chat.setFailNext} /></View><Text style={s.body}>기기 내 모의 답변을 켜면 서버 연결 없이 연습할 수 있어요.</Text></View>}
+        {tab === 'user' && <ParentSettings policy={policy} failed={failed} reload={loadPolicy} submit={updatePolicy} />}
       </ScrollView>}
       {!(tab === 'chat' && keyboard) && <TabBar tab={tab} select={setTab} />}
     </SafeAreaView>

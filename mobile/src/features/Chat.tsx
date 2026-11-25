@@ -21,7 +21,13 @@ export function Chat({ chat }: { chat: ChatState }) {
     } else chat.reset();
   }
   return <View style={s.flex}>
-    <View style={s.header}><View style={s.flex}><Text style={s.title}>AI 튜터</Text><Text style={s.caption}>{chat.offline ? '기기 내 모의 대화' : '서버 연결 모드'}</Text></View><IconButton name="plus" label="새 대화" onPress={newChat} /></View>
+    <View style={s.header}><View style={s.flex}><Text style={s.title}>AI 튜터</Text><Text style={s.caption}>{chat.mode === '풀이' ? '풀이 모드' : 'AI 과외 모드'} · {chat.offline ? '기기 내 모의 대화' : '서버 연결 모드'}</Text></View>
+      <Pressable accessibilityRole="button" accessibilityLabel="채팅 더보기" style={s.choice} onPress={() =>
+        Alert.alert('답변 모드', chat.canSolve ? '다음 질문에 사용할 모드를 선택하세요.' : '풀이 모드를 사용하려면 마이페이지의 학부모 설정을 확인해 주세요.', [
+          { text: '취소', style: 'cancel' }, { text: 'AI 과외 모드', onPress: () => chat.setMode('힌트') },
+          ...(chat.canSolve ? [{ text: '풀이 모드', onPress: () => chat.setMode('풀이') }] : []),
+        ])}><Text style={s.selectedText}>더보기</Text></Pressable>
+      <IconButton name="plus" label="새 대화" onPress={newChat} /></View>
     <ScrollView ref={list} style={s.flex} contentContainerStyle={s.thread} keyboardShouldPersistTaps="handled" onLayout={scrollToLatest} onContentSizeChange={scrollToLatest}>
       {!messages.length && <View style={s.intro}><Icon name="spark" size={30} /><Text style={s.introTitle}>어디에서 막혔나요?</Text><Text style={s.body}>문제를 입력하거나 문제 사진을 첨부해 보세요.</Text></View>}
       {!messages.length && chat.offline && <Pressable accessibilityRole="button" onPress={() => chat.setDraft(previewQuestion)} style={s.choice}><Text style={s.selectedText}>수식 예시 입력</Text></Pressable>}
@@ -38,7 +44,6 @@ export function Chat({ chat }: { chat: ChatState }) {
     <View style={s.composer}>
       {chat.picking && <Text style={s.caption}>사진 준비 중…</Text>}
       {chat.photo && <View style={s.inline}><View style={s.flex}><PhotoPreview photo={chat.photo} onEdit={chat.setPhoto} /></View><IconButton name="image" label="사진 다시 선택" onPress={chat.choosePhoto} /><IconButton name="close" label="첨부 삭제" onPress={() => chat.setPhoto(null)} /></View>}
-      <View style={s.inline}>{(['풀이', '힌트'] as const).map(mode => <Pressable key={mode} accessibilityRole="button" accessibilityState={{ selected: chat.mode === mode }} onPress={() => chat.setMode(mode)} style={[s.choice, chat.mode === mode && s.active]}><Text style={chat.mode === mode ? s.selectedText : s.caption}>{mode} 모드</Text></Pressable>)}</View>
       <View style={s.inputRow}><IconButton name="image" label="문제 사진 첨부" disabled={chat.picking} onPress={chat.choosePhoto} />
         <TextInput accessibilityLabel="질문 입력" placeholder="질문을 입력하세요" placeholderTextColor={color.muted}
           maxLength={3900} value={chat.draft} onChangeText={chat.setDraft} multiline textAlignVertical="top"
