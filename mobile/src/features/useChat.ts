@@ -3,7 +3,9 @@ import { Alert, Keyboard } from 'react-native';
 import { type Message, type Mode, permittedMode, replyTo } from './mockTutor';
 import { pickPhoto } from './photos';
 import type { Photo } from './photoPolicy';
-import { streamChat, type Question, type Turn } from '../services/chat';
+import { fetchAnalysis, streamChat, type Question, type Turn } from '../services/chat';
+import { randomUUID } from 'expo-crypto';
+import { practiceAnalysis, undecided, type LearningAnalysis, type LearningTurn } from './learning';
 import { previewAnswer, previewQuestion } from './renderSample';
 
 type Request = { body: Question; answerId: number; offline: boolean };
@@ -25,6 +27,28 @@ export function useChat() {
   const pending = useRef<Request | null>(null);
   const active = useRef<AbortController | null>(null);
   const history = useRef<Turn[]>([]);
+  const session = useRef('');
+  const jobs = useRef(new Set<AbortController>());
+  const [analyses, setAnalyses] = useState<Record<number, LearningAnalysis>>({});
+  function clearAnalysis() {
+    session.current = '';
+    for (const job of jobs.current) job.abort();
+    jobs.current.clear();
+    setAnalyses({});
+  }
+  // 완료된 답변 ID에만 결과를 연결하므로 늦게 도착한 분석이 다른 턴을 덮어쓰지 않는다.
+  async function analyzeTurn(turns: LearningTurn[], paid: boolean) {
+    const id = session.current ||= randomUUID();
+    const answerId = turns[turns.length - 1].id;
+    const job = new AbortController();
+    jobs.current.add(job);
+    const timer = setTimeout(() => job.abort(), 20000);
+    let result = undecided();
+    try { result = await fetchAnalysis(id, turns, paid, job.signal); }
+    catch { /* 분석 실패는 판단 보류로 처리한다. */ }
+    finally { clearTimeout(timer); jobs.current.delete(job); }
+    if (session.current === id) setAnalyses(prev => ({ ...prev, [answerId]: result }));
+  }
   const sequence = useRef(0);
   // 설정을 읽기 전과 잠금 중에는 메뉴·전송·재시도가 같은 권한을 사용한다.
   const allowSolution = useCallback((allowed: boolean) => {
@@ -45,7 +69,14 @@ export function useChat() {
   function setMode(value: Mode) {
     changeMode(permittedMode(value, solutionAllowed.current));
   }
-  useEffect(() => () => { active.current?.abort(); active.current = null; pickerId.current++; }, []);
+  useEffect(() => {
+    const running = jobs.current;
+    return () => {
+      session.current = '';
+      for (const job of running) job.abort();
+      active.current?.abort(); active.current = null; pickerId.current++;
+    };
+  }, []);
 
   async function selectPhoto(camera: boolean) {
     if (selecting.current) return;
@@ -78,6 +109,8 @@ export function useChat() {
     setStatus('loading');
     setMessages(prev => prev.filter(m => m.id !== request.answerId));
     let answer = '';
+    let analysisAllowed = false;
+    let paid = false;
     function append(chunk: string) {
       if (active.current !== controller) return;
       answer += chunk;
@@ -90,31 +123,40 @@ export function useChat() {
         await new Promise(resolve => setTimeout(resolve, 400));
         if (active.current !== controller) return;
         if (failNext) { setFailNext(false); throw new Error('모의 연결 오류가 발생했어요.'); }
-        if (request.body.image || request.body.history.some(t => t.image)) {
-          append(request.body.mode === '힌트' ? '**모의 사진 힌트** · 사진 속 조건을 먼저 찾아보세요.' : '**모의 사진 답변** · 사진을 받았어요. 실제 분석에서는 문제 조건과 수식을 읽고 단계별로 설명해요.');
-        } else if (request.body.question === previewQuestion) {
+        if (request.body.question === previewQuestion && !request.body.image) {
           for (let i = 0; i < previewAnswer.length; i += 16) {
             if (active.current !== controller) return;
             append(previewAnswer.slice(i, i + 16));
             await new Promise(resolve => setTimeout(resolve, 65));
           }
         } else {
-          append(replyTo(request.body.question, false, request.body.mode));
+          append(replyTo(request.body.question, false, request.body.mode, request.body.history.filter(t => t.role === 'user').map(t => t.content),
+            !!request.body.image || request.body.history.some(t => t.image)));
         }
       } else {
-        await streamChat(request.body, controller.signal, append, () => new Promise<boolean>(resolve => {
-          if (controller.signal.aborted) { resolve(false); return; }
-          Alert.alert('유료 AI 요청', '질문과 최근 대화 문맥(첨부된 문제 사진 포함)을 OpenAI에 보내면 토큰 비용이 발생합니다. 이번 요청을 전송할까요?', [
-            { text: '취소', style: 'cancel', onPress: () => resolve(false) },
-            { text: '동의하고 전송', onPress: () => resolve(true) },
-          ], { cancelable: true, onDismiss: () => resolve(false) });
+        const outcome = await streamChat(request.body, controller.signal, append, () => new Promise(resolve => {
+          if (controller.signal.aborted) { resolve('cancel'); return; }
+          Alert.alert('유료 AI 요청', '사진을 포함한 질문과 최근 대화를 OpenAI로 전송합니다. 과외 분석도 선택하면 풀이 시도가 있을 때 최근 대화 텍스트로 최대 1회 추가 비용이 발생해요.', [
+            { text: '취소', style: 'cancel', onPress: () => resolve('cancel') },
+            { text: '답변만', onPress: () => resolve('chat') },
+            ...(request.body.mode === '힌트' ? [{ text: '답변과 분석', onPress: () => resolve('both') }] : []),
+          ], { cancelable: true, onDismiss: () => resolve('cancel') });
         }), msg => { if (active.current === controller) setPhase(msg); });
+        analysisAllowed = outcome.analyze;
+        paid = outcome.paid;
       }
       if (active.current !== controller) return;
-      history.current = [...request.body.history, { role: 'user' as const, content: request.body.question || '첨부한 문제 사진', image: request.body.image },
-        { role: 'assistant' as const, content: answer.slice(0, 4000) }].slice(-12);
+      history.current = [...request.body.history, { id: request.answerId - 1, role: 'user' as const, content: request.body.question || '첨부한 문제 사진', image: request.body.image },
+        { id: request.answerId, role: 'assistant' as const, content: answer.slice(0, 4000) }].slice(-12);
       pending.current = null;
       setStatus('idle');
+      if (request.body.mode === '힌트') {
+        const turns = history.current.map(({ id, role, content }) => ({ id, role, content }));
+        if (request.offline || !analysisAllowed) {
+          const result = request.offline ? practiceAnalysis(turns) : undecided();
+          setAnalyses(prev => ({ ...prev, [request.answerId]: result }));
+        } else void analyzeTurn(turns, paid);
+      }
     } catch (e) {
       if (active.current !== controller) return;
       setStatus('error');
@@ -130,7 +172,7 @@ export function useChat() {
     if (pending.current || picking || (!draft.trim() && !photo)) return;
     const message: Message = { id: ++sequence.current, role: 'user', text: draft.trim(), photo: photo ?? undefined };
     // 새 사진이 있으면 이전 사진 픽셀은 제외하고, 후속 질문에는 최근 사진 한 장만 포함한다.
-    const context = photo ? history.current.map(({ role, content }) => ({ role, content })) : history.current;
+    const context = photo ? history.current.map(({ id, role, content }) => ({ id, role, content })) : history.current;
     pending.current = { body: { question: message.text, mode: permittedMode(mode, solutionAllowed.current), history: context, image: photo?.uri.slice('data:image/jpeg;base64,'.length) }, answerId: ++sequence.current, offline };
     setMessages(previous => [...previous, message]);
     setDraft(''); setPhoto(null);
@@ -143,15 +185,16 @@ export function useChat() {
     setStatus('idle');
   }
   function reset() {
-    cancel(); history.current = [];
+    cancel(); history.current = []; clearAnalysis();
     pickerId.current++; setMessages([]); setPhoto(null); setDraft('');
   }
   function setOffline(value: boolean) {
     // 기기 내 연습 문맥을 서버로 전송하지 않는다.
     history.current = [];
+    clearAnalysis();
     changeOffline(value);
   }
-  return { messages, draft, setDraft, mode, setMode, canSolve, allowSolution, photo, setPhoto, choosePhoto, picking, phase, status, error, offline, setOffline,
+  return { messages, analyses, draft, setDraft, mode, setMode, canSolve, allowSolution, photo, setPhoto, choosePhoto, picking, phase, status, error, offline, setOffline,
     send, retry: respond, reset, cancel, failNext, setFailNext };
 }
 export type ChatState = ReturnType<typeof useChat>;

@@ -37,6 +37,8 @@ export function Chat({ chat }: { chat: ChatState }) {
         {!!m.text && (m.role === 'tutor'
           ? <TutorAnswer text={m.text} streaming={status === 'loading' && messages[messages.length - 1].id === m.id} />
           : <Text selectable style={[s.body, s.light]}>{m.text}</Text>)}
+        {chat.analyses[m.id]?.confidence === '충분한 근거' && !!chat.analyses[m.id].review[0] &&
+          <Text style={s.caption}>다시 살펴볼 개념 · {chat.analyses[m.id].review[0]}</Text>}
       </View>)}
       {status === 'loading' && <View style={s.inline}><ActivityIndicator color={color.blue} /><Text accessibilityLiveRegion="polite" style={s.caption}>{chat.phase}</Text><Pressable accessibilityRole="button" style={s.choice} onPress={chat.cancel}><Text style={s.selectedText}>생성 취소</Text></Pressable></View>}
       {status === 'error' && <View style={s.theirs}><Text accessibilityLiveRegion="polite" style={s.body}>{chat.error}</Text><Pressable accessibilityRole="button" onPress={chat.retry} style={s.choice}><Text style={s.selectedText}>다시 시도</Text></Pressable><Pressable accessibilityRole="button" onPress={chat.cancel} style={s.choice}><Text style={s.caption}>닫기</Text></Pressable></View>}
