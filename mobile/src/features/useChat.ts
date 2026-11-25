@@ -5,13 +5,24 @@ import { pickPhoto } from './photos';
 import type { Photo } from './photoPolicy';
 import { fetchAnalysis, streamChat, type Question, type Turn } from '../services/chat';
 import { randomUUID } from 'expo-crypto';
+import { appendTranscript } from './voice/session';
+import { confirmedQuestion } from './question';
 import { practiceAnalysis, undecided, type LearningAnalysis, type LearningTurn } from './learning';
 import { previewAnswer, previewQuestion } from './renderSample';
 
 type Request = { body: Question; answerId: number; offline: boolean };
 export function useChat() {
   const [messages, setMessages] = useState<Message[]>([]);
-  const [draft, setDraft] = useState('');
+  const [draft, updateDraft] = useState('');
+  const hasVoice = useRef(false);
+  function setDraft(value: string) {
+    if (!value) hasVoice.current = false;
+    updateDraft(value);
+  }
+  function addTranscript(text: string) {
+    hasVoice.current = true;
+    updateDraft(existing => appendTranscript(existing, text));
+  }
   const [photo, setPhoto] = useState<Photo | null>(null);
   const [picking, setPicking] = useState(false);
   const [phase, setPhase] = useState('');
@@ -169,11 +180,10 @@ export function useChat() {
     }
   }
   function send() {
-    if (pending.current || picking || (!draft.trim() && !photo)) return;
-    const message: Message = { id: ++sequence.current, role: 'user', text: draft.trim(), photo: photo ?? undefined };
-    // 새 사진이 있으면 이전 사진 픽셀은 제외하고, 후속 질문에는 최근 사진 한 장만 포함한다.
-    const context = photo ? history.current.map(({ id, role, content }) => ({ id, role, content })) : history.current;
-    pending.current = { body: { question: message.text, mode: permittedMode(mode, solutionAllowed.current), history: context, image: photo?.uri.slice('data:image/jpeg;base64,'.length) }, answerId: ++sequence.current, offline };
+    if (pending.current || picking || draft.length > 3900 || (!draft.trim() && !photo)) return;
+    const { message, body } = confirmedQuestion(++sequence.current, draft, photo, hasVoice.current,
+      permittedMode(mode, solutionAllowed.current), history.current);
+    pending.current = { body, answerId: ++sequence.current, offline };
     setMessages(previous => [...previous, message]);
     setDraft(''); setPhoto(null);
     void respond();
@@ -194,7 +204,7 @@ export function useChat() {
     clearAnalysis();
     changeOffline(value);
   }
-  return { messages, analyses, draft, setDraft, mode, setMode, canSolve, allowSolution, photo, setPhoto, choosePhoto, picking, phase, status, error, offline, setOffline,
+  return { messages, analyses, draft, setDraft, addTranscript, mode, setMode, canSolve, allowSolution, photo, setPhoto, choosePhoto, picking, phase, status, error, offline, setOffline,
     send, retry: respond, reset, cancel, failNext, setFailNext };
 }
 export type ChatState = ReturnType<typeof useChat>;

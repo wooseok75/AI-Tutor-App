@@ -6,13 +6,16 @@ import { previewQuestion } from './renderSample';
 import { type ChatState } from './useChat';
 
 import { PhotoPreview } from '../components/PhotoPreview';
+import { useVoice } from './voice/useVoice';
 
-export function Chat({ chat }: { chat: ChatState }) {
+export function Chat({ chat, voiceEntry }: { chat: ChatState; voiceEntry: boolean }) {
+  const voice = useVoice(chat.offline, chat.failNext, () => chat.setFailNext(false), chat.addTranscript);
+  const voiceBusy = voice.stage !== 'idle';
   const list = useRef<ComponentRef<typeof ScrollView>>(null);
   const [inputHeight, setInputHeight] = useState(44);
   const scrollToLatest = () => list.current?.scrollToEnd({ animated: false });
   const { status, messages } = chat;
-  const enabled = status === 'idle' && !chat.picking && (!!chat.draft.trim() || !!chat.photo);
+  const enabled = status === 'idle' && !voiceBusy && chat.draft.length <= 3900 && !chat.picking && (!!chat.draft.trim() || !!chat.photo);
   function newChat() {
     if (messages.length || chat.draft || chat.photo) {
       Alert.alert('새 대화를 시작할까요?', '현재 연습 대화와 작성 중인 질문이 지워져요.', [
@@ -27,7 +30,7 @@ export function Chat({ chat }: { chat: ChatState }) {
           { text: '취소', style: 'cancel' }, { text: 'AI 과외 모드', onPress: () => chat.setMode('힌트') },
           ...(chat.canSolve ? [{ text: '풀이 모드', onPress: () => chat.setMode('풀이') }] : []),
         ])}><Text style={s.selectedText}>더보기</Text></Pressable>
-      <IconButton name="plus" label="새 대화" onPress={newChat} /></View>
+      <IconButton name="plus" label="새 대화" disabled={voiceBusy} onPress={newChat} /></View>
     <ScrollView ref={list} style={s.flex} contentContainerStyle={s.thread} keyboardShouldPersistTaps="handled" onLayout={scrollToLatest} onContentSizeChange={scrollToLatest}>
       {!messages.length && <View style={s.intro}><Icon name="spark" size={30} /><Text style={s.introTitle}>어디에서 막혔나요?</Text><Text style={s.body}>문제를 입력하거나 문제 사진을 첨부해 보세요.</Text></View>}
       {!messages.length && chat.offline && <Pressable accessibilityRole="button" onPress={() => chat.setDraft(previewQuestion)} style={s.choice}><Text style={s.selectedText}>수식 예시 입력</Text></Pressable>}
@@ -44,9 +47,18 @@ export function Chat({ chat }: { chat: ChatState }) {
       {status === 'error' && <View style={s.theirs}><Text accessibilityLiveRegion="polite" style={s.body}>{chat.error}</Text><Pressable accessibilityRole="button" onPress={chat.retry} style={s.choice}><Text style={s.selectedText}>다시 시도</Text></Pressable><Pressable accessibilityRole="button" onPress={chat.cancel} style={s.choice}><Text style={s.caption}>닫기</Text></Pressable></View>}
     </ScrollView>
     <View style={s.composer}>
+      {voiceBusy ? <View style={s.inline}>
+        {voice.stage !== 'recording' && <ActivityIndicator color={color.blue} />}
+        <Text accessibilityLiveRegion="polite" style={s.caption}>{voice.stage === 'recording' ? `녹음 중 · ${voice.seconds} / 30초` : voice.stage === 'preparing' ? '녹음 준비 중…' : '글자로 변환 중…'}</Text>
+        <Pressable accessibilityRole="button" onPress={voice.cancel} style={s.choice}><Text style={s.selectedText}>취소</Text></Pressable>
+      </View> : (voice.notice || voiceEntry) ? <Text accessibilityLiveRegion="polite" style={s.caption}>{voice.notice || '마이크를 눌러 질문을 녹음하세요.'}</Text> : null}
+      {chat.draft.length > 3900 && <Text style={s.caption}>전송하려면 질문을 3,900자 이내로 줄여 주세요.</Text>}
       {chat.picking && <Text style={s.caption}>사진 준비 중…</Text>}
       {chat.photo && <View style={s.inline}><View style={s.flex}><PhotoPreview photo={chat.photo} onEdit={chat.setPhoto} /></View><IconButton name="image" label="사진 다시 선택" onPress={chat.choosePhoto} /><IconButton name="close" label="첨부 삭제" onPress={() => chat.setPhoto(null)} /></View>}
-      <View style={s.inputRow}><IconButton name="image" label="문제 사진 첨부" disabled={chat.picking} onPress={chat.choosePhoto} />
+      <View style={s.inputRow}><IconButton name="image" label="문제 사진 첨부" disabled={chat.picking || voiceBusy} onPress={chat.choosePhoto} />
+        <IconButton name={voice.stage === 'recording' ? 'stop' : 'mic'} primary={voice.stage === 'recording'}
+          label={voice.stage === 'recording' ? '녹음 종료' : '음성 질문 녹음'} disabled={(voiceBusy && voice.stage !== 'recording') || status !== 'idle' || chat.picking}
+          onPress={voice.stage === 'recording' ? voice.stop : voice.start} />
         <TextInput accessibilityLabel="질문 입력" placeholder="질문을 입력하세요" placeholderTextColor={color.muted}
           maxLength={3900} value={chat.draft} onChangeText={chat.setDraft} multiline textAlignVertical="top"
           onContentSizeChange={({ nativeEvent }) => setInputHeight(Math.ceil(nativeEvent.contentSize.height))}

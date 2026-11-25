@@ -6,6 +6,7 @@ import { color, Icon, TabBar, tabs, type Tab } from './src/components/ui';
 import { Home } from './src/features/Home';
 import { Chat } from './src/features/Chat';
 import { useChat } from './src/features/useChat';
+import { sweepRecordings } from './src/features/voice/native';
 import { ParentSettings } from './src/features/parental/ParentSettings';
 import { devicePolicy } from './src/features/parental/devicePolicy';
 import { PinError, type Action, type PolicyView } from './src/features/parental/policy';
@@ -14,6 +15,8 @@ function TutorApp() {
   const [tab, setTab] = useState<Tab>('home');
   const [keyboard, setKeyboard] = useState(false);
   const chat = useChat();
+  const [voiceEntry, setVoiceEntry] = useState(false);
+  useEffect(() => { try { sweepRecordings(); } catch { /* 다음 실행에서 다시 정리한다. */ } }, []);
   const [policy, setPolicy] = useState<PolicyView | null>(null);
   const [failed, setFailed] = useState(false);
   const { allowSolution } = chat;
@@ -47,6 +50,7 @@ function TutorApp() {
     return () => back.remove();
   }, [tab]);
   function start(photo: boolean, draft?: string) {
+    setVoiceEntry(false);
     if (photo) chat.choosePhoto();
     if (draft) chat.setDraft(draft);
     setTab('chat');
@@ -55,8 +59,8 @@ function TutorApp() {
   return <KeyboardAvoidingView style={s.safe} behavior="padding" enabled={tab === 'chat'}>
     <StatusBar style="dark" />
     <SafeAreaView style={s.frame} edges={keyboard && tab === 'chat' ? ['top', 'left', 'right'] : ['top', 'bottom', 'left', 'right']}>
-      {tab === 'home' && <Home start={start} />}
-      {tab === 'chat' && <Chat chat={chat} />}
+      {tab === 'home' && <Home start={start} voice={() => { setVoiceEntry(true); setTab('chat'); }} />}
+      {tab === 'chat' && <Chat chat={chat} voiceEntry={voiceEntry} />}
       {(tab === 'book' || tab === 'user') && <ScrollView contentContainerStyle={s.page} keyboardShouldPersistTaps="handled" automaticallyAdjustKeyboardInsets>
         <Text accessibilityRole="header" style={s.title}>{tabs[tab]}</Text>
         {tab === 'book' ? <View style={s.card}><Icon name="book" size={28} /><Text style={s.heading}>저장된 문제가 없어요</Text><Text style={s.body}>오답노트 저장은 대화 기록 기능과 함께 제공할 예정이에요.</Text></View> :

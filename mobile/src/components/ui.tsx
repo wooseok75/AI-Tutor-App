@@ -13,6 +13,8 @@ const paths = {
   arrow: 'M5 12h14 M13 6l6 6-6 6',
   send: 'M12 19V5 M5 12l7-7 7 7',
   plus: 'M12 5v14 M5 12h14',
+  mic: 'M9 6a3 3 0 0 1 6 0v6a3 3 0 0 1-6 0z M5 11v1a7 7 0 0 0 14 0v-1 M12 19v3 M9 22h6',
+  stop: 'M6 6h12v12H6z',
   spark: 'm12 2 2.8 7.2L22 12l-7.2 2.8L12 22l-2.8-7.2L2 12l7.2-2.8z',
   close: 'm6 6 12 12 M18 6 6 18',
 } as const;
