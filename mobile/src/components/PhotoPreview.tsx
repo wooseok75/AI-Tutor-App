@@ -8,6 +8,7 @@ import { color } from './ui';
 type Point = { x: number; y: number };
 export function PhotoPreview({ photo, onEdit }: { photo: Photo; onEdit?: (next: Photo) => void }) {
   const [open, show] = useState(false);
+  const [failedUri,setFailedUri] = useState('');
   const [zoom, setZoom] = useState(false);
   const [crop, setCrop] = useState(false);
   const [first, setFirst] = useState<Point | null>(null);
@@ -37,9 +38,10 @@ export function PhotoPreview({ photo, onEdit }: { photo: Photo; onEdit?: (next: 
     void edit(rect);
   }
   const button = (label: string, fn: () => void) => <Pressable accessibilityRole="button" disabled={busy} onPress={fn} style={s.button}><Text style={s.label}>{label}</Text></Pressable>;
+  if (failedUri === photo.uri) return <Text style={s.hint}>사진을 읽을 수 없어요. 다시 첨부해 주세요.</Text>;
   return <>
     <Pressable onPress={() => show(true)} accessibilityRole="button" accessibilityLabel={onEdit ? '첨부 사진 확대 및 편집' : '문제 사진 확대'}>
-      <Image source={{ uri: photo.uri }} resizeMode="contain" style={{ width: 136, height: onEdit ? 64 : 104, borderRadius: 8, backgroundColor: color.pale }} />
+      <Image source={{ uri: photo.uri }} onError={()=>setFailedUri(photo.uri)} resizeMode="contain" style={{ width: 136, height: onEdit ? 64 : 104, borderRadius: 8, backgroundColor: color.pale }} />
     </Pressable>
     {open && <Modal visible onRequestClose={close}>
       <SafeAreaView style={s.page}>

@@ -3,7 +3,8 @@ export type Mode = '풀이' | '힌트';
 export function permittedMode(requested: Mode, canSolve: boolean): Mode {
   return canSolve ? requested : '힌트';
 }
-export type Message = { id: number; role: 'user' | 'tutor'; text: string; photo?: import('./photoPolicy').Photo; inputs?: ('text' | 'image' | 'voice')[] };
+export type Message = { id: number; role: 'user' | 'tutor'; text: string; photo?: import('./photoPolicy').Photo; inputs?: ('text' | 'image' | 'voice')[];
+  status?: 'pending' | 'complete' | 'failed' | 'cancelled'; mode?: Mode; offline?:boolean; missingPhoto?:boolean; created?:number };
 export const sampleQuestion = '2x + 3 = 11에서 x의 값은?';
 export const exampleQuestions = [sampleQuestion, '영어에서 주어와 동사는 어떻게 찾나요?'];
 

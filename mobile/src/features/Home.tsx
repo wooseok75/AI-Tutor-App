@@ -2,7 +2,7 @@ import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { color, Icon } from '../components/ui';
 import { exampleQuestions } from './mockTutor';
 
-export function Home({ start, voice }: { start: (photo: boolean, draft?: string) => void; voice(): void }) {
+export function Home({ start, voice, children }: { start: (photo: boolean, draft?: string) => void; voice(): void; children: React.ReactNode }) {
   return <ScrollView contentContainerStyle={s.page}>
     <View style={s.brand}><View style={s.logo}><Icon name="spark" tint="white" /></View><Text style={s.brandText}>AI 튜터</Text></View>
     <Text accessibilityRole="header" style={s.head}>어떤 문제가{ '\n' }궁금한가요?</Text>
@@ -15,6 +15,7 @@ export function Home({ start, voice }: { start: (photo: boolean, draft?: string)
       <Icon name="pen" /><Text style={s.textTitle}>텍스트로 질문하기</Text><Icon name="arrow" />
     </Pressable>
     <Pressable accessibilityRole="button" onPress={voice} style={s.row}><Icon name="mic" /><Text style={s.question}>음성으로 질문하기</Text><Icon name="arrow" size={16} /></Pressable>
+    {children}
     <Text style={s.section}>연습 문제로 시작하기</Text>
     {exampleQuestions.map((q, i) => <Pressable accessibilityRole="button" key={q} onPress={() => start(false, q)} style={({ pressed }) => [s.row, pressed && s.pressed]}>
       <Text style={s.subject}>{i === 0 ? '수학' : '영어'}</Text><Text style={s.question}>{q}</Text><Icon name="arrow" size={16} tint={color.muted} />

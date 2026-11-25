@@ -8,7 +8,7 @@ import { type ChatState } from './useChat';
 import { PhotoPreview } from '../components/PhotoPreview';
 import { useVoice } from './voice/useVoice';
 
-export function Chat({ chat, voiceEntry }: { chat: ChatState; voiceEntry: boolean }) {
+export function Chat({ chat, voiceEntry, history }: { chat: ChatState; voiceEntry: boolean; history():void }) {
   const voice = useVoice(chat.offline, chat.failNext, () => chat.setFailNext(false), chat.addTranscript);
   const voiceBusy = voice.stage !== 'idle';
   const list = useRef<ComponentRef<typeof ScrollView>>(null);
@@ -18,25 +18,30 @@ export function Chat({ chat, voiceEntry }: { chat: ChatState; voiceEntry: boolea
   const enabled = status === 'idle' && !voiceBusy && chat.draft.length <= 3900 && !chat.picking && (!!chat.draft.trim() || !!chat.photo);
   function newChat() {
     if (messages.length || chat.draft || chat.photo) {
-      Alert.alert('새 대화를 시작할까요?', '현재 연습 대화와 작성 중인 질문이 지워져요.', [
-        { text: '취소', style: 'cancel' }, { text: '새 대화', onPress: chat.reset },
+      Alert.alert('새 학습을 시작할까요?', '보낸 대화는 학습 기록에 남아요. 작성 중인 초안은 비워져요.', [
+        { text: '취소', style: 'cancel' }, { text: '새 학습', onPress: chat.reset },
       ]);
     } else chat.reset();
   }
   return <View style={s.flex}>
-    <View style={s.header}><View style={s.flex}><Text style={s.title}>AI 튜터</Text><Text style={s.caption}>{chat.mode === '풀이' ? '풀이 모드' : 'AI 과외 모드'} · {chat.offline ? '기기 내 모의 대화' : '서버 연결 모드'}</Text></View>
+    <View style={s.header}><View style={s.flex}><Text numberOfLines={1} style={s.title}>{chat.current?.title || '새 학습'}</Text><Text style={s.caption}>{chat.mode === '풀이' ? '풀이 모드' : 'AI 과외 모드'} · {chat.offline ? '기기 내 모의 대화' : '서버 연결 모드'}</Text></View>
+      <IconButton name="book" label="학습 기록" onPress={history}/>
       <Pressable accessibilityRole="button" accessibilityLabel="채팅 더보기" style={s.choice} onPress={() =>
         Alert.alert('답변 모드', chat.canSolve ? '다음 질문에 사용할 모드를 선택하세요.' : '풀이 모드를 사용하려면 마이페이지의 학부모 설정을 확인해 주세요.', [
           { text: '취소', style: 'cancel' }, { text: 'AI 과외 모드', onPress: () => chat.setMode('힌트') },
           ...(chat.canSolve ? [{ text: '풀이 모드', onPress: () => chat.setMode('풀이') }] : []),
         ])}><Text style={s.selectedText}>더보기</Text></Pressable>
-      <IconButton name="plus" label="새 대화" disabled={voiceBusy} onPress={newChat} /></View>
+      <IconButton name="plus" label="새 학습 시작" disabled={voiceBusy} onPress={newChat} /></View>
     <ScrollView ref={list} style={s.flex} contentContainerStyle={s.thread} keyboardShouldPersistTaps="handled" onLayout={scrollToLatest} onContentSizeChange={scrollToLatest}>
       {!messages.length && <View style={s.intro}><Icon name="spark" size={30} /><Text style={s.introTitle}>어디에서 막혔나요?</Text><Text style={s.body}>문제를 입력하거나 문제 사진을 첨부해 보세요.</Text></View>}
       {!messages.length && chat.offline && <Pressable accessibilityRole="button" onPress={() => chat.setDraft(previewQuestion)} style={s.choice}><Text style={s.selectedText}>수식 예시 입력</Text></Pressable>}
       {messages.map(m => <View key={m.id} style={[s.bubble, m.role === 'user' ? s.mine : [s.theirs, { width: '92%' }]]}>
         <Text style={[s.caption, m.role === 'user' && s.light]}>{m.role === 'user' ? '나' : 'AI 튜터'}</Text>
         {m.photo && <PhotoPreview photo={m.photo} />}
+        {m.photo && m.offline===chat.offline && <Pressable accessibilityRole="button"
+          onPress={()=>chat.selectPhotoId(m.id)}><Text style={s.light}>이 사진으로 추가 질문</Text></Pressable>}
+        {m.missingPhoto && <Text style={s.light}>저장된 사진을 열 수 없어요.</Text>}
+        {(m.status==='failed'||m.status==='cancelled') && <Text style={s.caption}>{m.status==='failed'?'생성 실패':'생성 중단'}</Text>}
         {!!m.text && (m.role === 'tutor'
           ? <TutorAnswer text={m.text} streaming={status === 'loading' && messages[messages.length - 1].id === m.id} />
           : <Text selectable style={[s.body, s.light]}>{m.text}</Text>)}
@@ -47,6 +52,7 @@ export function Chat({ chat, voiceEntry }: { chat: ChatState; voiceEntry: boolea
       {status === 'error' && <View style={s.theirs}><Text accessibilityLiveRegion="polite" style={s.body}>{chat.error}</Text><Pressable accessibilityRole="button" onPress={chat.retry} style={s.choice}><Text style={s.selectedText}>다시 시도</Text></Pressable><Pressable accessibilityRole="button" onPress={chat.cancel} style={s.choice}><Text style={s.caption}>닫기</Text></Pressable></View>}
     </ScrollView>
     <View style={s.composer}>
+      {!chat.photo && chat.selectedPhotoId!==null && <Pressable accessibilityRole="button" onPress={()=>chat.selectPhotoId(null)}><Text style={s.selectedText}>이전 문제 사진 첨부됨 · 해제</Text></Pressable>}
       {voiceBusy ? <View style={s.inline}>
         {voice.stage !== 'recording' && <ActivityIndicator color={color.blue} />}
         <Text accessibilityLiveRegion="polite" style={s.caption}>{voice.stage === 'recording' ? `녹음 중 · ${voice.seconds} / 30초` : voice.stage === 'preparing' ? '녹음 준비 중…' : '글자로 변환 중…'}</Text>
