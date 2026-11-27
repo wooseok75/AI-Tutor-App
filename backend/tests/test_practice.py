@@ -1,0 +1,70 @@
+import json
+import os
+import unittest
+from unittest.mock import AsyncMock, patch
+
+import httpx2
+from fastapi import HTTPException
+from app.main import app
+from app import practice, tutor
+
+
+class PracticeTests(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        self.enterContext(patch.dict(os.environ, TUTOR_PROVIDER="mock"))
+        tutor.recent.clear()
+        self.client = httpx2.AsyncClient(transport=httpx2.ASGITransport(app=app), base_url="http://test")
+        self.addAsyncCleanup(self.client.aclose)
+        self.context = dict(question="1/2+1/3", concepts=[], weaknesses=[], previous=[])
+
+    async def test_pair_reuse_context_and_grading(self):
+        pair = (await self.client.post("/practice/generate", json=self.context)).json()["problems"]
+        self.assertEqual([p["difficulty"] for p in pair], ["기본", "응용"])
+        self.assertNotEqual(pair[0]["id"], pair[1]["id"])
+        self.context.update(previous=[p["body"] for p in pair], weaknesses=[{"name":"통분"}])
+        next_pair = (await self.client.post("/practice/generate", json=self.context)).json()["problems"]
+        essay = next_pair[1]
+        for response, status in [(essay["answer"],"부분 정답"), (essay["solution"],"정답"), ("모르겠어요","판단 보류")]:
+            r = await self.client.post("/practice/grade", json=dict(problem=essay, response=response))
+            self.assertEqual(r.json()["status"],status)
+
+    async def test_refuses_unreadable_and_requires_paid_consent(self):
+        for update in [dict(question=""),dict(question="사진", image="invalid")]:
+            r = await self.client.post("/practice/generate",json=self.context|update)
+            self.assertEqual(r.status_code,422)
+        with patch.dict(os.environ,TUTOR_PROVIDER="openai"):
+            self.assertEqual((await self.client.post("/practice/generate",json=self.context)).status_code,428)
+            self.assertEqual((await self.client.post("/practice/grade",json={})).status_code,428)
+
+    def test_rejects_invalid_generated_pairs(self):
+        problems = json.loads(practice.examples.read_text(encoding="utf8"))[0]
+        ctx = practice.Context(**self.context)
+        for i,changes in [(0,dict(answer="9/4")), (0,dict(body=problems[1]["body"])),
+                          (1,dict(choices=["a","a"])), (1,dict(answer="없음")),
+                          (0,dict(body="정답: 3/4")), (1,dict(solution="")),
+                          (0,dict(weakness="근거 없는 약점"))]:
+            rows=problems.copy()
+            rows[i]=rows[i]|changes
+            with self.assertRaises(ValueError):
+                practice.validate_pair(practice.Pair(readable=True,problems=rows),ctx)
+        with self.assertRaises(HTTPException):
+            practice.validate_pair(practice.Pair(readable=False,problems=[]),ctx)
+        for unsafe in ["x","f(1)","1//2","2**99","[1]"]:
+            with self.assertRaises(ValueError):
+                practice.arithmetic(unsafe)
+
+    async def test_paid_route_with_stub_checks_both_problems(self):
+        rows = json.loads(practice.examples.read_text(encoding="utf8"))[0]
+        check = practice.Audit(sufficient_conditions=True, solution_matches=True,
+                               appropriate_prerequisites=True, answer_hidden=True)
+        result = practice.GeneratedPair(readable=True, problems=rows, checks=[check,check])
+        with patch.dict(os.environ,TUTOR_PROVIDER="openai",OPENAI_MODEL="test",OPENAI_API_KEY="test-only"), \
+                patch.object(practice,"structured",new_callable=AsyncMock,return_value=result) as stub:
+            headers = {"X-Tutor-Approved":"yes"}
+            response = await self.client.post("/practice/generate",json=self.context,headers=headers)
+            self.assertEqual(response.status_code,200)
+            stub.assert_awaited_once()
+            check.solution_matches=False
+            result.checks=[check,check]
+            response = await self.client.post("/practice/generate",json=self.context,headers=headers)
+            self.assertEqual(response.status_code,422)

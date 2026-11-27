@@ -33,3 +33,23 @@ CREATE TABLE wrong_notes (
   detail TEXT, basis INTEGER, revision TEXT, generated INTEGER, refreshed INTEGER
 );
 PRAGMA user_version=2;`;
+
+export const schemaV3 = `
+CREATE TABLE practice_sets (
+ id TEXT PRIMARY KEY NOT NULL, note TEXT NOT NULL REFERENCES wrong_notes(id) ON DELETE CASCADE,
+ created INTEGER NOT NULL, basis TEXT NOT NULL, position INTEGER NOT NULL DEFAULT 0,
+ mock INTEGER NOT NULL
+);
+CREATE INDEX practice_note ON practice_sets(note,created);
+CREATE TABLE practice_problems (
+ id TEXT PRIMARY KEY NOT NULL, parent TEXT NOT NULL REFERENCES practice_sets(id) ON DELETE CASCADE,
+ position INTEGER NOT NULL, problem TEXT NOT NULL, draft TEXT NOT NULL DEFAULT '',
+ submitted INTEGER NOT NULL DEFAULT 0, last_attempt INTEGER, helped INTEGER NOT NULL DEFAULT 0,
+ tutor TEXT REFERENCES learning_sessions(id) ON DELETE SET NULL, UNIQUE(parent,position)
+);
+CREATE TABLE practice_attempts (
+ id INTEGER PRIMARY KEY, problem TEXT NOT NULL REFERENCES practice_problems(id) ON DELETE CASCADE,
+ response TEXT NOT NULL, grade TEXT NOT NULL, created INTEGER NOT NULL, helped INTEGER NOT NULL,
+ tutor TEXT REFERENCES learning_sessions(id) ON DELETE SET NULL, UNIQUE(problem,response,helped)
+);
+PRAGMA user_version=3;`;

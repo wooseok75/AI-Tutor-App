@@ -11,6 +11,8 @@ import * as learning from '../src/features/learning.ts';
 import { sessionContext } from '../src/history/context.ts';
 import { asPassages, filterNotes, mockPicks, revision, selectPacket, verified } from '../src/notebook/model.ts';
 import * as noteModel from '../src/notebook/model.ts';
+import * as grading from '../src/practice/grading.ts';
+import { randomUUID } from 'node:crypto';
 
 // 네이티브 바인딩만 데스크톱 SQLite와 임시 디렉터리로 교체한다. 쿼리는 실제 저장소 모듈에서 실행한다.
 function device(t) {
@@ -43,11 +45,11 @@ function device(t) {
   const require=createRequire(import.meta.url);
   const source=fs.readFileSync(new URL('../src/history/store.ts',import.meta.url),'utf8');
   const js=ts.transpile(source,{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022});
-  function notebook(repo) {
-    const code=fs.readFileSync(new URL('../src/notebook/store.ts',import.meta.url),'utf8');
+  function moduleWith(repo,file,bindings={}) {
+    const code=fs.readFileSync(new URL('../src/'+file,import.meta.url),'utf8');
     const api={};
     new Function('require','exports',ts.transpile(code,{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}))(
-      name=>name==='../history/store'?repo:require(name),api);
+      name=>name==='../history/store'?repo:bindings[name]??require(name),api);
     return api;
   }
   function boot(){
@@ -57,8 +59,77 @@ function device(t) {
     return api;
   }
   t.after(()=>{if(sql?.isOpen)sql.close();fs.rmSync(tmp,{recursive:true,force:true});});
-  return {boot,notebook,dir:path.join(tmp,'learning-images'),sql:()=>sql};
+  return {boot,notebook:repo=>moduleWith(repo,'notebook/store.ts'),moduleWith,dir:path.join(tmp,'learning-images'),sql:()=>sql};
 }
+test('연습 생성, 재시작, 중복 채점, 도움과 복습 기록, 삭제를 SQLite에서 검증한다',async t=>{
+  const d=device(t), examples=JSON.parse(fs.readFileSync(new URL('../src/practice/examples.json',import.meta.url),'utf8'));
+  let repo=d.boot();
+  const notes=d.notebook(repo);
+  repo.beginTurn('original',{id:1,text:'1/2+1/3',inputs:['text']},'힌트',true);
+  repo.saveReply('original',2,'분모를 맞춰 보세요.','complete','힌트');
+  notes.saveNote('original');
+  const note=notes.listNotes()[0], summary=repo.summaries()[0];
+  // 기존 v2 설치의 노트와 대화가 있는 상태에서 다시 부팅한다.
+  d.sql().exec('DROP TABLE practice_attempts; DROP TABLE practice_problems; DROP TABLE practice_sets; PRAGMA user_version=2');
+  repo=d.boot();
+  function modules(){
+    const crypto={randomUUID}, store=d.moduleWith(repo,'practice/store.ts',{'expo-crypto':crypto});
+    const service=d.moduleWith(repo,'practice/service.ts',{'react-native':{},'expo/fetch':{fetch:()=>assert.fail('외부 요청')},
+      'expo-crypto':crypto,'../notebook/model':noteModel,'./examples.json':examples,'./grading':grading,'./store':store});
+    return {store,service};
+  }
+  let {store,service}=modules();
+  await assert.rejects(service.generate(note,summary,true,true));
+  assert.equal(store.sets(note.id).length,0);
+  const set=await service.generate(note,summary,true,false);
+  let [item]=store.items(set);
+  const p=JSON.parse(item.problem);
+  store.draft(item.id,'0.75');store.move(set,1);
+  repo=d.boot();({store,service}=modules());
+  assert.equal(store.sets(note.id)[0].position,1);
+  [item]=store.items(set);
+  assert.equal(item.draft,'0.75');
+  await service.grade(item,p,true,false,true);
+  await service.grade(item,p,true,false,true);
+  assert.equal(store.attempts(item.id).length,1);
+  assert.equal(JSON.parse(store.attempts(item.id)[0].grade).status,'정답');
+  d.sql().exec('ALTER TABLE practice_problems DROP COLUMN last_attempt');
+  repo=d.boot();({store,service}=modules());
+  assert.equal(store.items(set)[0].last_attempt,store.attempts(item.id)[0].id);
+  assert.deepEqual(d.sql().prepare('PRAGMA foreign_key_check').all(),[]);
+  assert.equal(d.sql().prepare('PRAGMA integrity_check').get().integrity_check,'ok');
+  store.retry(item.id);
+  const tutor=store.tutorSession(item,p.title);
+  repo.beginTurn(tutor,{id:1,text:'연습 도움',inputs:['text']},'힌트',true);
+  repo.saveReply(tutor,2,'도움','complete','힌트');
+  assert.equal(store.items(set)[0].helped,1);
+  assert.equal(repo.restore('original').messages[0].text,'1/2+1/3');
+  const other=await service.generate(note,summary,true,false);
+  assert.notEqual(store.items(other)[0].problem,item.problem);
+  const essay=store.items(other)[1], ep=JSON.parse(essay.problem);
+  await assert.rejects(service.grade({...essay,draft:'내 풀이'},ep,true,true,true));
+  assert.deepEqual(store.attempts(essay.id),[]);
+  await service.grade({...essay,draft:ep.answer},ep,true,false,true);
+  assert.equal(JSON.parse(store.attempts(essay.id)[0].grade).status,'부분 정답');
+  d.notebook(repo).deleteNote(note.id);
+  assert.deepEqual(store.sets(note.id),[]);assert.deepEqual(store.attempts(item.id),[]);
+  assert.equal(repo.restore('original').messages.length,2);
+});
+test('객관식과 수식은 직접 채점하고 복잡한 조건이나 서술형은 보류한다',()=>{
+  const base={answer:'1/2',aliases:[],kind:'단답형',form:'동치식',unit_suffix:''};
+  for(const [a,b] of [['1/2','0.5'],['1/2','2/4'],['2(x+1)','2+2x'],['-0.5','-1/2'],['x^2','x*x']])
+    assert.equal(grading.localGrade({...base,answer:a},b).status,'정답');
+  assert.equal(grading.localGrade(base,'2/5').status,'오답');
+  assert.equal(grading.localGrade({...base,kind:'객관식'},'1/3').status,'오답');
+  for(const p of [{kind:'서술형'},{form:'조건 확인'},{unit_suffix:'m',answer:'0.5m'}])
+    assert.equal(grading.localGrade({...base,...p},'0.5'),null);
+  assert.equal(grading.localGrade(base,'1/(x-x)'),null);
+  const p={...base,solution:'저장된 전체 풀이',concept:'통분'}, result={status:'오답',feedback:'모델 피드백'};
+  assert.equal(grading.visibleResult(p,null,true),null);
+  const locked=grading.visibleResult(p,result,false);
+  assert.equal(locked.solution,'');assert.notEqual(locked.feedback,result.feedback);
+  assert.equal(grading.visibleResult(p,result,true).solution,p.solution);
+});
 test('같은 개념을 한 카드로 읽고 반복 발화·오류 유형·분석 이력을 보존한다',t=>{
   const d=device(t), repo=d.boot(), notes=d.notebook(repo);
   const fraction='1/2+1/3=2/5';
@@ -105,11 +176,11 @@ test('5단계 DB 업그레이드, 노트 저장·복원과 두 종류의 삭제'
   let repo=d.boot();
   repo.beginTurn('session',{id:1,text:'통분이 뭐야?',role:'user',inputs:['text']},'힌트',true);
   repo.saveReply('session',2,'분모를 같게 만들어요.','complete','힌트');
-  d.sql().exec('DROP TABLE wrong_notes; PRAGMA user_version=1');
+  d.sql().exec('DROP TABLE practice_attempts; DROP TABLE practice_problems; DROP TABLE practice_sets; DROP TABLE wrong_notes; PRAGMA user_version=1');
   repo=d.boot();
   let notes=d.notebook(repo);
   assert.equal(repo.summaries()[0].title,'통분이 뭐야?');
-  assert.equal(d.sql().prepare('PRAGMA user_version').get().user_version,2);
+  assert.equal(d.sql().prepare('PRAGMA user_version').get().user_version,3);
   notes.saveNote('session');notes.saveNote('session');
   assert.equal(notes.listNotes().length,1);
   const {id}=notes.listNotes()[0];

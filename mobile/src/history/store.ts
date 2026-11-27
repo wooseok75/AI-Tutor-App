@@ -2,7 +2,7 @@ import { openDatabaseSync, type SQLiteDatabase } from 'expo-sqlite';
 import { Directory, File, Paths } from 'expo-file-system';
 import { sha256 } from '@noble/hashes/sha2.js';
 import { bytesToHex, utf8ToBytes } from '@noble/hashes/utils.js';
-import { schemaV1, schemaV2, orphanAttachments } from './schema';
+import { schemaV1, schemaV2, schemaV3, orphanAttachments } from './schema';
 import { readAnalysis, type LearningAnalysis } from '../features/learning';
 import type { Message, Mode } from '../features/mockTutor';
 import type { Photo } from '../features/photoPolicy';
@@ -20,10 +20,18 @@ export function db() {
   try {
     d.execSync('PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL; PRAGMA secure_delete=ON;');
     const version = d.getFirstSync<{user_version:number}>('PRAGMA user_version')!.user_version;
-    if (version > 2) throw new Error('앱을 업데이트해 주세요.');
+    if (version > 3) throw new Error('앱을 업데이트해 주세요.');
     d.withTransactionSync(() => {
       if (!version) d.execSync(schemaV1);
       if (version < 2) d.execSync(schemaV2);
+      if (version < 3) d.execSync(schemaV3);
+      // 초기 7단계 개발본에서 만든 v3 DB도 이전 제출을 그대로 복원한다.
+      if (version === 3 && !d.getFirstSync("SELECT 1 FROM pragma_table_info('practice_problems') WHERE name='last_attempt'")) {
+        d.execSync(`ALTER TABLE practice_problems ADD COLUMN last_attempt INTEGER;
+          UPDATE practice_problems SET last_attempt=(
+            SELECT MAX(id) FROM practice_attempts WHERE problem=practice_problems.id
+            AND response=trim(practice_problems.draft)) WHERE submitted=1;`);
+      }
       d.runSync("UPDATE messages SET status='cancelled' WHERE status='pending'");
     });
     collectFiles(d);
@@ -87,6 +95,7 @@ export function beginTurn(session:string, m:Message, mode:Mode, offline:boolean)
 export function saveReply(session:string,id:number,text:string,status:NonNullable<Message['status']>,mode:Mode) {
   db().withTransactionSync(() => {
     db().runSync('UPDATE messages SET text=?,status=?,mode=? WHERE session=? AND id=?',text,status,mode,session,id);
+    if(text.trim()) db().runSync('UPDATE practice_problems SET helped=1 WHERE tutor=? AND helped=0',session);
     db().runSync('UPDATE learning_sessions SET updated=? WHERE id=?',Date.now(),session);
   });
 }

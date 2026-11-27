@@ -9,6 +9,10 @@ import { restore, type Summary } from '../history/store';
 import { analyzeNote } from './detail';
 import { conceptCards, filterNotes, revision, states, verified, type WeakConcept, type Note, type Passage } from './model';
 import * as store from './store';
+import { Practice } from '../practice/Practice';
+import { sets } from '../practice/store';
+import { generate } from '../practice/service';
+type TutorEntry = (id:string,draft:string,mock:boolean)=>void;
 
 function Button({text,press,selected=false,disabled=false}:{text:string;press():void;selected?:boolean;disabled?:boolean}) {
   return <Pressable accessibilityRole="button" accessibilityState={{selected,disabled}} disabled={disabled}
@@ -16,7 +20,7 @@ function Button({text,press,selected=false,disabled=false}:{text:string;press():
     <Text style={s.link}>{text}</Text></Pressable>;
 }
 function remove(chat:ChatState,note:Note,after?:()=>void) {
-  Alert.alert('오답노트에서 삭제할까요?', '이 노트의 메모와 복습 상태가 삭제돼요. 원본 학습 기록과 사진은 계속 볼 수 있어요.', [
+  Alert.alert('오답노트에서 삭제할까요?', '메모와 복습 상태, 연결된 연습 문제와 제출 기록이 삭제돼요. 원본 학습 기록과 별도 과외 대화는 계속 볼 수 있어요.', [
     {text:'취소',style:'cancel'},{text:'노트 삭제',style:'destructive',onPress:()=>chat.manageNote(()=>{store.deleteNote(note.id);after?.();})}]);
 }
 function Bubble({m}:{m:Message}) {
@@ -27,7 +31,7 @@ function Bubble({m}:{m:Message}) {
     {m.missingPhoto && <Text>사진을 열 수 없어요.</Text>}
     {!!m.text && (m.role==='user'?<Text selectable>{m.text}</Text>:<TutorAnswer text={m.text} streaming={false}/>)}</View>;
 }
-export function Notebook({chat,id,open,close,resume}:{chat:ChatState;id:string|null;open(id:string):void;close():void;resume(id:string):void}) {
+export function Notebook({chat,id,open,close,resume,tutor}:{chat:ChatState;id:string|null;open(id:string):void;close():void;resume(id:string):void;tutor:TutorEntry}) {
   const [query,setQuery]=useState(''),[subject,setSubject]=useState(''),[state,setState]=useState('');
   const [stars,setStars]=useState(false),[sort,setSort]=useState('최근 저장순');
   const rows=chat.notes.flatMap(note=>{
@@ -35,7 +39,7 @@ export function Notebook({chat,id,open,close,resume}:{chat:ChatState;id:string|n
     return session?[{note,session}]:[];
   });
   const current=rows.find(r=>r.note.id===id);
-  if (current) return <Detail key={current.note.id} {...current} chat={chat} close={close} resume={resume}/>;
+  if (current) return <Detail key={current.note.id} {...current} chat={chat} close={close} resume={resume} tutor={tutor}/>;
   const visible=filterNotes(rows,query,subject,state,stars,sort);
   return <ScrollView contentContainerStyle={s.page} keyboardShouldPersistTaps="handled">
     <Text accessibilityRole="header" style={s.title}>오답노트 · {rows.length}</Text>
@@ -87,9 +91,10 @@ function ConceptCard({card, messages}: {card: WeakConcept; messages: Message[]})
   </View>;
 }
 
-function Detail({note,session,chat,close,resume}:{note:Note;session:Summary;chat:ChatState;close():void;resume(id:string):void}) {
+function Detail({note,session,chat,close,resume,tutor}:{note:Note;session:Summary;chat:ChatState;close():void;resume(id:string):void;tutor:TutorEntry}) {
   const [title,setTitle]=useState(note.title||session.title),[memo,setMemo]=useState(note.memo);
   const [busy,setBusy]=useState(false),[notice,setNotice]=useState('');
+  const [practice,setPractice]=useState(false);
   const [all,showAll]=useState(false);
   const saved=useMemo(()=>{try{return restore(session.id);}catch{return null;}},[session]);
   if (!saved) return <View style={s.page}><Text>학습 기록을 읽지 못했어요.</Text><Button text="목록으로" press={close}/></View>;
@@ -117,10 +122,23 @@ function Detail({note,session,chat,close,resume}:{note:Note;session:Summary;chat
       setNotice('상세 분석을 완료하지 못했어요. 저장된 기록은 그대로예요. 다시 시도해 주세요.');
     } finally {setBusy(false);}
   }
+  async function openPractice(){
+    if(busy) return;
+    setBusy(true);setNotice('');
+    try {
+      if(!sets(note.id).length) await generate(note,session,chat.offline,chat.failNext);
+      setPractice(true);
+    } catch(e) {
+      setNotice(e instanceof Error && /[가-힣]/.test(e.message)?e.message:'서버 연결과 저장 공간을 확인해 주세요.');
+    } finally {setBusy(false);if(chat.failNext)chat.setFailNext(false);}
+  }
+  if(practice) return <Practice chat={chat} note={note} session={session} close={()=>setPractice(false)} tutor={tutor}/>;
   return <ScrollView contentContainerStyle={s.page} keyboardShouldPersistTaps="handled" automaticallyAdjustKeyboardInsets>
     <View style={s.row}><Button text="‹ 목록" press={close}/><Button text="이어서 과외하기" press={()=>resume(session.id)}/></View>
     <Text accessibilityRole="header" style={s.title}>{note.title||session.title}</Text>
     <Text style={s.meta}>{[session.subject||'미분류',session.unit,session.solved?'해결 완료':'학습 중'].filter(Boolean).join(' · ')}</Text>
+    <Button text={busy?'처리 중…':'유사 문제 2개 풀기'} disabled={busy} press={openPractice}/>
+    {!!notice && <Text accessibilityLiveRegion="polite">{notice}</Text>}
     <Text style={s.heading}>원본 문제</Text>{!!first?.text && <Text selectable>{first.text}</Text>}
     {photo && <PhotoPreview photo={photo}/>}
     <Text style={s.heading}>나의 학습 분석</Text>
@@ -138,7 +156,6 @@ function Detail({note,session,chat,close,resume}:{note:Note;session:Summary;chat
     })}
     <Button text={busy?'분석 중…':fresh?'최신 분석이 저장되어 있어요':note.detail?'분석 갱신':'AI 상세 분석'} press={analyze}
       disabled={busy||fresh||!latest||latest.status==='pending'}/>
-    {!!notice && <Text accessibilityLiveRegion="polite">{notice}</Text>}
     <Button text={all?'전체 대화 접기':`전체 과외 대화 보기 · ${messages.length}개 메시지`} press={()=>showAll(!all)}/>
     {all && messages.map(m=><Bubble key={m.id} m={m}/>)}
     <Text style={s.heading}>복습 관리</Text>
