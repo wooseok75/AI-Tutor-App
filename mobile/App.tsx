@@ -85,7 +85,7 @@ function TutorApp() {
         }}}/>}
       {!showHistory && tab === 'user' && <ScrollView contentContainerStyle={s.page} keyboardShouldPersistTaps="handled" automaticallyAdjustKeyboardInsets>
         <Text accessibilityRole="header" style={s.title}>{tabs[tab]}</Text>
-          <View style={s.card}><Text style={s.heading}>대화 설정</Text><View style={s.row}><Text style={s.label}>기기 내 모의 답변</Text><Switch accessibilityLabel="기기 내 모의 답변" disabled={chat.status !== 'idle'} value={chat.offline} onValueChange={chat.setOffline} /></View><View style={s.row}><Text style={s.label}>다음 답변에서 오류 재현</Text><Switch disabled={!chat.offline} accessibilityLabel="다음 답변에서 오류 재현" value={chat.failNext} onValueChange={chat.setFailNext} /></View><Text style={s.body}>기기 내 모의 답변을 켜면 서버 연결 없이 연습할 수 있어요.</Text></View>
+          <View style={s.card}><Text style={s.heading}>대화 설정</Text><View style={s.row}><Text style={s.label}>기기 내 모의 답변</Text><Switch accessibilityLabel="기기 내 모의 답변" disabled={chat.status !== 'idle'} value={chat.offline} onValueChange={chat.setOffline} /></View>{__DEV__ && <View style={s.row}><Text style={s.label}>다음 답변에서 오류 재현</Text><Switch disabled={!chat.offline} accessibilityLabel="다음 답변에서 오류 재현" value={chat.failNext} onValueChange={chat.setFailNext} /></View>}<Text style={s.body}>기기 내 모의 답변을 켜면 서버 연결 없이 연습할 수 있어요.</Text></View>
         {tab === 'user' && <ParentSettings policy={policy} failed={failed} reload={loadPolicy} submit={updatePolicy} />}
       </ScrollView>}
       {!showHistory && !(tab === 'chat' && keyboard) && <TabBar tab={tab} select={next=>{setNoteId(null);setTab(next);}} />}

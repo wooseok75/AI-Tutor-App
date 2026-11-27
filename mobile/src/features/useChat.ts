@@ -145,7 +145,12 @@ export function useChat() {
     const controller = new AbortController();
     active.current = controller;
     request.partial='';
-    saveState(request,'pending');
+    if (!saveState(request,'pending')) {
+      active.current=null;
+      setStatus('error');
+      setError('요청 상태를 저장하지 못했어요. 저장 공간을 확인한 뒤 다시 시도해 주세요.');
+      return;
+    }
     setPhase(request.offline ? '모의 답변 준비 중…' : '서버 설정 확인 중…');
     setStatus('loading');
     setMessages(prev => prev.filter(m => m.id !== request.answerId));

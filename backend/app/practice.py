@@ -1,4 +1,5 @@
 """오답노트의 유사 문제 생성과 선택적 서술형 채점."""
+import asyncio
 import json
 import ast
 import logging
@@ -172,7 +173,11 @@ async def generate(request: Request):
     ctx = await parse(request, Context, BODY_LIMIT)
     if not ctx.question.strip() and not ctx.image:
         raise HTTPException(422, "원본 문제가 필요해요.")
-    photo = clean_photo(ctx.image) if ctx.image else None
+    # 사진용 본문 한도가 텍스트 토큰 예산까지 늘리지 않도록 따로 제한한다.
+    materials = ctx.model_dump_json(exclude={"image"})
+    if len(materials) > 48_000:
+        raise HTTPException(413, "복습 자료가 너무 길어요. 문제와 핵심 근거를 줄여 주세요.")
+    photo = await asyncio.to_thread(clean_photo, ctx.image) if ctx.image else None
     if provider == "mock":
         text = ctx.question + " ".join(ctx.concepts) + str(ctx.weaknesses)
         topic = "통분" if re.search(r"통분|분수|\d/\d", text) else "분배법칙" if re.search(r"분배|일차식", text) else ""
@@ -182,7 +187,7 @@ async def generate(request: Request):
             raise HTTPException(422, "이 원본에 사용할 새 모의 문제가 없어요.")
         pair = Pair(readable=True, problems=rows)
     else:
-        content = [{"type":"input_text","text":ctx.model_dump_json(exclude={"image"})}]
+        content = [{"type":"input_text","text":materials}]
         if photo:
             content.append({"type":"input_image","image_url":"data:image/jpeg;base64,"+photo,"detail":"high"})
         pair = await structured("generate", GeneratedPair, """한국 수험생에게 안전한 한국어 복습 문제를 낸다.

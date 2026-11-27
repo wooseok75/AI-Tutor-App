@@ -35,13 +35,13 @@ export function Practice({chat,note,session,close,tutor}:Props) {
   const newPair=()=>run(async()=>{
     select(await generate(note,session,chat.offline,chat.failNext));setArchives(false);
   }).finally(()=>{if(chat.failNext) chat.setFailNext(false);});
-  function move(pos:number){if(set){store.move(set.id,pos);refresh(i=>i+1);}}
+  function move(pos:number){if(set) void run(async()=>{store.move(set.id,pos);});}
   return <ScrollView keyboardShouldPersistTaps="handled" automaticallyAdjustKeyboardInsets contentContainerStyle={s.page}>
     <Action label="‹ 오답노트" onPress={close}/>
     {!set && <><Text style={s.title}>유사 문제 연습</Text><Text>{session.title}</Text>
       <Action label="유사 문제 2개 생성" disabled={busy} onPress={newPair}/></>}
     {set && item && <Question key={item.id} item={item} chat={chat} mock={set.mock} index={index} busy={busy}
-      run={run} move={move} tutor={tutor} firstSubmitted={!!rows[0]?.submitted} refresh={()=>refresh(i=>i+1)}/>}
+      run={run} move={move} tutor={tutor} firstSubmitted={!!rows[0]?.submitted}/>}
     {set && index===2 && <>
       <Text style={s.title}>복습 결과</Text>
       <Results rows={rows}/>
@@ -67,13 +67,18 @@ function Results({rows}:{rows:store.Item[]}) {
     {results.map((r,i)=><Text key={i}>{i+1}. {r.status} · {r.helped?'과외 도움 사용':'독립 풀이'} · {r.status==='정답'?'이번에 적용한 개념':'다시 볼 개념'} {r.concept}</Text>)}</View>;
 }
 type QuestionProps={item:store.Item;chat:ChatState;mock:number;index:number;busy:boolean;firstSubmitted:boolean;
-  run:(fn:()=>Promise<void>)=>Promise<void>;move:(n:number)=>void;tutor:Props['tutor'];refresh:()=>void};
-function Question({item,chat,mock,index,busy,firstSubmitted,run,move,tutor,refresh}:QuestionProps){
+  run:(fn:()=>Promise<void>)=>Promise<void>;move:(n:number)=>void;tutor:Props['tutor']};
+function Question({item,chat,mock,index,busy,firstSubmitted,run,move,tutor}:QuestionProps){
   const p=JSON.parse(item.problem) as Problem;
   const [value,setValue]=useState(item.draft),draft=useRef(item.draft),[history,showHistory]=useState(false);
   const attempts=store.attempts(item.id),last=attempts.find(a=>a.id===item.last_attempt);
   const result=visibleResult(p,item.submitted && last?JSON.parse(last.grade) as Grade:null,chat.canSolve);
-  function edit(text:string){draft.current=text;store.draft(item.id,text);setValue(text);}
+  const [draftError,setDraftError]=useState('');
+  function edit(text:string){
+    draft.current=text;setValue(text);
+    try{store.draft(item.id,text);setDraftError('');}
+    catch{setDraftError('초안을 기기에 저장하지 못했어요. 화면을 닫기 전에 저장 공간을 확인해 주세요.');}
+  }
   const voice=useVoice(chat.offline||mock===1,chat.failNext,()=>chat.setFailNext(false),t=>edit(appendTranscript(draft.current,t).slice(0,3000)));
   const blocked=busy||voice.stage!=='idle';
   function ask(){
@@ -92,14 +97,15 @@ function Question({item,chat,mock,index,busy,firstSubmitted,run,move,tutor,refre
           disabled={busy||(voice.stage!=='idle'&&voice.stage!=='recording')} onPress={voice.stage==='recording'?voice.stop:voice.start}/>}
         {voice.stage!=='idle' && <Action label="음성 입력 취소" onPress={voice.cancel}/>}
         {!!voice.notice && <Text>{voice.notice}</Text>}</>}
+    {!!draftError && <Text accessibilityLiveRegion="polite">{draftError}</Text>}
     {!result?<Action label="답안 제출" disabled={blocked||!value.trim()} onPress={()=>run(async()=>{
       try{await grade({...item,draft:value},p,mock===1||chat.offline,chat.failNext,mock===2);}
       finally{if(chat.failNext)chat.setFailNext(false);}
     })}/>:<View style={s.panel}><Text style={s.title}>{result.status}</Text>
       <Text>{result.feedback}</Text>
       {!!result.solution && <TutorAnswer text={result.solution} streaming={false}/>}
-      <Action label="다시 풀기" onPress={()=>{store.retry(item.id);draft.current='';setValue('');refresh();}}/></View>}
-    <Action label="AI 선생님에게 질문하기" disabled={blocked} onPress={ask}/>
+      <Action label="다시 풀기" onPress={()=>run(async()=>{store.retry(item.id);draft.current='';setValue('');setDraftError('');})}/></View>}
+    <Action label="AI 선생님에게 질문하기" disabled={blocked} onPress={()=>run(async()=>ask())}/>
     {attempts.length>0 && <Action label="이전 제출 기록" onPress={()=>showHistory(!history)}/>}
     {history && attempts.map(a=><Text key={a.id}>{a.response} · {(JSON.parse(a.grade) as Grade).status} · {a.helped?'도움 사용':'독립 풀이'}</Text>)}
     {index>0 && <Action label="이전 문제" disabled={blocked} onPress={()=>move(index-1)}/>}

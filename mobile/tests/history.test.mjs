@@ -13,6 +13,10 @@ import { asPassages, filterNotes, mockPicks, revision, selectPacket, verified } 
 import * as noteModel from '../src/notebook/model.ts';
 import * as grading from '../src/practice/grading.ts';
 import { randomUUID } from 'node:crypto';
+import { permittedMode, replyTo } from '../src/features/mockTutor.ts';
+import { confirmedQuestion } from '../src/features/question.ts';
+import { appendTranscript, voiceSession } from '../src/features/voice/session.ts';
+import { createPolicy } from '../src/features/parental/policy.ts';
 
 // 네이티브 바인딩만 데스크톱 SQLite와 임시 디렉터리로 교체한다. 쿼리는 실제 저장소 모듈에서 실행한다.
 function device(t) {
@@ -61,6 +65,57 @@ function device(t) {
   t.after(()=>{if(sql?.isOpen)sql.close();fs.rmSync(tmp,{recursive:true,force:true});});
   return {boot,notebook:repo=>moduleWith(repo,'notebook/store.ts'),moduleWith,dir:path.join(tmp,'learning-images'),sql:()=>sql};
 }
+test('사진과 수정한 음성 질문부터 재실행·잠금·오답노트·두 문제 복습까지 이어진다',async t=>{
+  const d=device(t);
+  let repo=d.boot(), raw=null;
+  const policy=()=>createPolicy({read:async()=>raw,write:async value=>{raw=value;}},()=>new Uint8Array(16));
+  await policy().apply('register','','123456');
+  assert.equal(permittedMode('풀이',!(await policy().load()).locked),'풀이');
+  await policy().apply('lock','123456','');
+  let draft='사진 문제',released=false;
+  const voice=voiceSession({prepare:async()=>true,capture:()=>({start:async()=>{},finish:async()=>'mock.m4a',
+    dispose:async()=>{released=true;}}),transcribe:async()=>({text:'분수 더하기',provider:'device'}),
+    result:r=>{draft=appendTranscript(draft,r.text);},stage:s=>{if(s==='recording')voice.stop();},error:assert.fail});
+  await voice.run();assert.ok(released);
+  assert.equal(repo.summaries().length,0);
+  const photo={uri:'data:image/jpeg;base64,/9j/2Q==',width:1,height:1};
+  const mode=permittedMode('풀이',!(await policy().load()).locked);
+  for(const [i,text] of [draft.replace('분수 더하기','1/2+1/3은?'),'1/2+1/3=2/5'].entries()){
+    const prior=i?sessionContext(repo.restore('A').messages,true):[];
+    const {message,body}=confirmedQuestion(2*i+1,text,i?null:photo,!i,mode,prior);
+    repo.beginTurn('A',message,mode,true);
+    const answer=replyTo(body.question,false,mode,prior.map(m=>m.content),!!body.image);
+    repo.saveReply('A',message.id+1,answer,'complete',mode);
+    repo.saveAnalysis('A',message.id+1,learning.practiceAnalysis(sessionContext(repo.restore('A').messages,true)));
+  }
+  repo.markSolved('A',true);repo=d.boot();
+  const saved=repo.restore('A'),notes=d.notebook(repo);
+  assert.ok(saved.messages[0].photo);assert.deepEqual(saved.messages[0].inputs,['text','voice','image']);
+  assert.equal(sessionContext(saved.messages,true).length,4);
+  assert.equal(noteModel.conceptCards(verified(saved.messages,saved.analyses))[0].name,'통분');
+  notes.saveNote('A');const note=notes.listNotes()[0];
+  const detail=d.moduleWith(repo,'notebook/detail.ts',{'react-native':{},'expo/fetch':{},'./model':noteModel,'./store':notes});
+  await detail.analyzeNote(note,true,false);assert.ok(notes.listNotes()[0].detail);
+  const store=d.moduleWith(repo,'practice/store.ts',{'expo-crypto':{randomUUID}});
+  const examples=JSON.parse(fs.readFileSync(new URL('../src/practice/examples.json',import.meta.url),'utf8'));
+  const service=d.moduleWith(repo,'practice/service.ts',{'react-native':{},'expo/fetch':{},'expo-crypto':{randomUUID},
+    '../notebook/model':noteModel,'./examples.json':examples,'./grading':grading,'./store':store});
+  const pair=await service.generate(note,repo.summaries()[0],true,false);
+  for(const item of store.items(pair)){
+    const p=JSON.parse(item.problem);
+    await service.grade({...item,draft:p.answer},p,true,false);
+    const result=JSON.parse(store.attempts(item.id)[0].grade);
+    assert.equal(result.status,'정답');assert.equal(grading.visibleResult(p,result,false).solution,'');
+  }
+  const help=store.tutorSession(store.items(pair)[1],'응용 과외');
+  assert.deepEqual(sessionContext(repo.restore(help).messages,true),[]);
+  notes.review(note.id,'복습 완료');repo=d.boot();
+  assert.equal(d.notebook(repo).listNotes()[0].state,'복습 완료');
+  assert.equal(d.sql().prepare('SELECT COUNT(*) n FROM practice_attempts').get().n,2);
+  assert.equal((await policy().load()).locked,true);await policy().apply('unlock','123456','');
+  assert.equal((await policy().load()).locked,false);
+  assert.deepEqual(d.sql().prepare('PRAGMA foreign_key_check').all(),[]);
+});
 test('연습 생성, 재시작, 중복 채점, 도움과 복습 기록, 삭제를 SQLite에서 검증한다',async t=>{
   const d=device(t), examples=JSON.parse(fs.readFileSync(new URL('../src/practice/examples.json',import.meta.url),'utf8'));
   let repo=d.boot();
@@ -129,6 +184,34 @@ test('객관식과 수식은 직접 채점하고 복잡한 조건이나 서술�
   const locked=grading.visibleResult(p,result,false);
   assert.equal(locked.solution,'');assert.notEqual(locked.feedback,result.feedback);
   assert.equal(grading.visibleResult(p,result,true).solution,p.solution);
+});
+test('서버 모의 생성·채점의 중복과 손상된 응답은 저장하지 않는다',async t=>{
+  const d=device(t),repo=d.boot(),notes=d.notebook(repo);
+  repo.beginTurn('S',{id:1,text:'분수',inputs:['text']},'힌트',false);
+  repo.saveReply('S',2,'분모를 맞춰요','complete','힌트');notes.saveNote('S');
+  const note=notes.listNotes()[0],summary=repo.summaries()[0],crypto={randomUUID};
+  const store=d.moduleWith(repo,'practice/store.ts',{'expo-crypto':crypto});
+  const pair=JSON.parse(fs.readFileSync(new URL('../src/practice/examples.json',import.meta.url),'utf8'))[1]
+    .map(p=>({...p,id:randomUUID()}));
+  let payload={problems:[{},{}]},requests=0;
+  const fetch=async(url,options)=>{
+    if(url.endsWith('/config'))return {ok:true,json:async()=>({paid:false})};
+    requests++;assert.equal(options.headers['X-Tutor-Approved'],'no');
+    return {ok:true,json:async()=>payload};
+  };
+  const key='EXPO_PUBLIC_API_BASE_URL',old=process.env[key];process.env[key]='http://test.invalid';
+  t.after(()=>{if(old===undefined) delete process.env[key];else process.env[key]=old;});
+  const api=d.moduleWith(repo,'practice/service.ts',{'react-native':{},'expo/fetch':{fetch},'expo-crypto':crypto,
+    '../notebook/model':noteModel,'./examples.json':[],'./grading':grading,'./store':store});
+  await assert.rejects(api.generate(note,summary,false,false));assert.deepEqual(store.sets(note.id),[]);
+  payload={problems:pair};
+  const [ok,duplicate]=await Promise.allSettled([api.generate(note,summary,false,false),api.generate(note,summary,false,false)]);
+  assert.equal(ok.status,'fulfilled');assert.equal(duplicate.status,'rejected');assert.equal(requests,2);
+  const essay=store.items(ok.value)[1];store.draft(essay.id,'내 풀이');essay.draft='내 풀이';
+  payload={status:'?',feedback:[]};await assert.rejects(api.grade(essay,pair[1],false,false,true));
+  assert.deepEqual(store.attempts(essay.id),[]);assert.equal(store.items(ok.value)[1].draft,'내 풀이');
+  payload={status:'판단 보류',feedback:'근거가 더 필요해요.'};await api.grade(essay,pair[1],false,false,true);
+  assert.equal(store.attempts(essay.id).length,1);
 });
 test('같은 개념을 한 카드로 읽고 반복 발화·오류 유형·분석 이력을 보존한다',t=>{
   const d=device(t), repo=d.boot(), notes=d.notebook(repo);

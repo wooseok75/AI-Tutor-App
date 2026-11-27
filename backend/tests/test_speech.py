@@ -1,4 +1,6 @@
 import io
+import json
+import base64
 import os
 import unittest
 from uuid import uuid4
@@ -8,8 +10,9 @@ import wave
 import av
 import httpx2
 import openai
+from PIL import Image
 
-from app import speech
+from app import speech, tutor
 from app.main import app
 
 
@@ -52,6 +55,39 @@ class SpeechTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(reader.getframerate(), 16000)
             self.assertGreater(seconds, 0)
         self.assertEqual((await self.post(b"", **{"content-type": "text/plain"})).status_code, 415)
+
+    async def test_mock_study_to_review(self):
+        tutor.recent.clear()
+        self.addCleanup(tutor.recent.clear)
+        with patch.object(openai, "AsyncOpenAI") as sdk:
+            transcript = (await self.post(fixture())).json()["text"]
+            image = io.BytesIO()
+            Image.new("RGB", (10, 10)).save(image, format="JPEG")
+            edited = transcript + " 분수 1/2+1/3을 풀고 싶어요."
+            response = await self.http.post("/chat", json={"question": edited, "mode":"힌트",
+                "image":base64.b64encode(image.getvalue()).decode()})
+            events = [json.loads(line) for line in response.text.splitlines()]
+            self.assertEqual(events[-1]["type"], "done")
+            answer = "".join(e["text"] for e in events if e["type"] == "delta")
+            self.assertTrue(answer)
+            turns = [dict(id=1,role="user",content=edited),dict(id=2,role="assistant",content=answer)]
+            wrong = "1/2+1/3=2/5"
+            follow = await self.http.post("/chat",json=dict(question=wrong,mode="힌트",history=turns))
+            reply = "".join(e["text"] for e in map(json.loads,follow.text.splitlines()) if e["type"]=="delta")
+            turns.extend([dict(id=3,role="user",content=wrong),dict(id=4,role="assistant",content=reply)])
+            analysis = (await self.http.post("/analysis",json=dict(session_id=str(uuid4()),turns=turns))).json()
+            self.assertEqual(analysis["evidence"][0]["message_id"],3)
+            packet=dict(sources=[dict(id=3,role="user",text=wrong)],concepts=analysis["core"],evidence=[3])
+            self.assertTrue((await self.http.post("/notebook/detail",json=packet)).json()["picks"])
+            source=dict(question=edited,concepts=analysis["core"],weaknesses=[{"name":"통분"}],previous=[])
+            pair=(await self.http.post("/practice/generate",json=source)).json()["problems"]
+            source["previous"]=[p["body"] for p in pair]
+            essay=(await self.http.post("/practice/generate",json=source)).json()["problems"][1]
+            graded=await self.http.post("/practice/grade",json=dict(problem=essay,response=essay["answer"]))
+            self.assertEqual(graded.json()["status"],"부분 정답")
+            source["previous"]=["가"*48000]
+            self.assertEqual((await self.http.post("/practice/generate",json=source)).status_code,413)
+            sdk.assert_not_called()
 
     async def test_mock_deduplication_rate_and_failure(self):
         key = str(uuid4())

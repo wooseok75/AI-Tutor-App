@@ -63,6 +63,11 @@ export function generate(note:Note,session:Summary,offline:boolean,fail:boolean)
     } else {
       const result=await call<{problems:Problem[]}>('generate',{...context,image:first.photo?photoPixels(first.photo):null});
       problems=result.data.problems; mock=result.mock?2:0;
+      if(!Array.isArray(problems) || problems.length!==2 || problems.some((p,i)=>!p ||
+        !['id','title','body','concept','answer','solution','rubric','explanation','unit_suffix'].every(k=>typeof p[k as keyof Problem]==='string') ||
+        !['객관식','단답형','서술형'].includes(p.kind) || p.difficulty!==['기본','응용'][i] ||
+        ![p.choices,p.aliases].every(list=>Array.isArray(list)&&list.every(v=>typeof v==='string'))))
+        throw Error('문제 형식을 확인하지 못했어요. 다시 시도해 주세요.');
     }
     return store.saveSet(note.id,JSON.stringify({concepts,weaknesses:weaknesses.map(w=>w.name)}),problems,mock);
   });
@@ -83,6 +88,8 @@ export function grade(item:store.Item,problem:Problem,offline:boolean,fail:boole
         result={status:'부분 정답',feedback:'결론을 적었어요. 풀이 근거도 설명해 보세요.'};
       else result={status:'판단 보류',feedback:'이 답은 풀이 과정과 조건을 함께 확인해야 해요.'};
     }
+    if(!result || !['정답','부분 정답','오답','판단 보류'].includes(result.status) || typeof result.feedback!=='string')
+      throw Error('채점 결과를 확인하지 못했어요. 답안은 그대로예요.');
     store.submit(item,response,result);
   });
 }
