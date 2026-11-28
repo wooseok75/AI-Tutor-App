@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { BackHandler, Keyboard, KeyboardAvoidingView, Platform, ScrollView, StyleSheet, Switch, Text, View } from 'react-native';
+import { Alert, BackHandler, Keyboard, KeyboardAvoidingView, Platform, ScrollView, StyleSheet, Switch, Text, View } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { color, TabBar, tabs, type Tab } from './src/components/ui';
@@ -13,6 +13,19 @@ import { sweepRecordings } from './src/features/voice/native';
 import { ParentSettings } from './src/features/parental/ParentSettings';
 import { devicePolicy } from './src/features/parental/devicePolicy';
 import { PinError, type Action, type PolicyView } from './src/features/parental/policy';
+
+import { revokeTutorConsent, tutorApproved } from './src/services/tutorConsent';
+
+function TutorConsentSetting({ onRevoke }: { onRevoke(): void }) {
+  const read = () => { try { return tutorApproved(); } catch { return null; } };
+  const [approved, setApproved] = useState(read);
+  return <View style={s.card}><Text style={s.heading}>AI 과외 이용 동의</Text>
+    <Text style={s.body}>{approved === null ? '기기 보안 저장소를 확인해 주세요.' : approved ? '질문 전송 및 조건부 학습 분석에 동의했어요.' : '다음 유료 질문 전에 이용 안내를 보여드려요.'}</Text>
+    {approved !== false && <Text accessibilityRole="button" onPress={() => {
+      try { revokeTutorConsent(); onRevoke(); setApproved(false); }
+      catch { Alert.alert('동의를 변경하지 못했어요', '기기 보안 저장소를 확인해 주세요.'); }
+    }}>동의 철회</Text>}</View>;
+}
 
 function TutorApp() {
   const [tab, setTab] = useState<Tab>('home');
@@ -86,6 +99,7 @@ function TutorApp() {
       {!showHistory && tab === 'user' && <ScrollView contentContainerStyle={s.page} keyboardShouldPersistTaps="handled" automaticallyAdjustKeyboardInsets>
         <Text accessibilityRole="header" style={s.title}>{tabs[tab]}</Text>
           <View style={s.card}><Text style={s.heading}>대화 설정</Text><View style={s.row}><Text style={s.label}>기기 내 모의 답변</Text><Switch accessibilityLabel="기기 내 모의 답변" disabled={chat.status !== 'idle'} value={chat.offline} onValueChange={chat.setOffline} /></View>{__DEV__ && <View style={s.row}><Text style={s.label}>다음 답변에서 오류 재현</Text><Switch disabled={!chat.offline} accessibilityLabel="다음 답변에서 오류 재현" value={chat.failNext} onValueChange={chat.setFailNext} /></View>}<Text style={s.body}>기기 내 모의 답변을 켜면 서버 연결 없이 연습할 수 있어요.</Text></View>
+        <TutorConsentSetting onRevoke={chat.stopTutorRequests} />
         {tab === 'user' && <ParentSettings policy={policy} failed={failed} reload={loadPolicy} submit={updatePolicy} />}
       </ScrollView>}
       {!showHistory && !(tab === 'chat' && keyboard) && <TabBar tab={tab} select={next=>{setNoteId(null);setTab(next);}} />}

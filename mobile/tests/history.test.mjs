@@ -409,3 +409,31 @@ test('첫 문제와 최근 다섯 쌍을 유지하고 다른 환경·미완료 �
   assert.equal(turns.length,12);assert.equal(turns[0].id,1);assert.equal(turns.at(-1).id,16);
   assert.equal(sessionContext([{role:'user',offline:false,text:'질문'},{role:'tutor',status:'cancelled'}],false).length,0);
 });
+
+test('최초 이용 동의, 재실행, 철회, 조건부 분석을 전송 경계에서 검증한다',async t=>{
+  const d=device(t), key='EXPO_PUBLIC_API_BASE_URL', before=process.env[key];
+  process.env[key]='http://test.invalid';
+  t.after(()=>{if(before===undefined)delete process.env[key];else process.env[key]=before;});
+  let stored=null, agree=false, alerts=0, posts=0, suggest=false;
+  const bindings={'react-native':{Alert:{alert(title,msg,buttons){alerts++; buttons[agree?1:0].onPress();}}},
+    'expo-secure-store':{getItem:()=>stored,setItem:(_,value)=>{stored=value;}}};
+  function boot(){
+    const consent=d.moduleWith(null,'services/tutorConsent.ts',bindings);
+    const fetch=async(url,opts)=>{
+      if(url.endsWith('/config')) return {ok:true,json:async()=>({paid:true})};
+      posts++;assert.equal(opts.headers['X-Tutor-Approved'],'yes');
+      return new Response(JSON.stringify({type:'done',analysisSuggested:suggest})+'\n');
+    };
+    const chat=d.moduleWith(null,'services/chat.ts',{'./tutorConsent':consent,'expo/fetch':{fetch},'../features/learning':learning});
+    return {consent,chat,send:()=>chat.streamChat({question:'질문',mode:'힌트',history:[]},new AbortController().signal,()=>{},()=>{})};
+  }
+  let app=boot();
+  await assert.rejects(app.send());assert.equal(posts,0);
+  agree=true;assert.equal((await app.send()).analyze,false);
+  app=boot();suggest=true;assert.equal((await app.send()).analyze,true);
+  assert.equal(alerts,2);assert.equal(posts,2);
+  app.consent.revokeTutorConsent();agree=false;
+  await assert.rejects(app.chat.fetchAnalysis('s',[],true,new AbortController().signal));
+  await assert.rejects(app.send());assert.equal(posts,2);assert.equal(alerts,3);
+  stored='obsolete-consent';assert.equal(app.consent.tutorApproved(),false);
+});

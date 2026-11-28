@@ -109,6 +109,7 @@ export function useChat() {
     }
   }, []);
   function setMode(value: Mode) {
+    if (active.current) return;
     const next=permittedMode(value, solutionAllowed.current);
     changeMode(next);
     if (pending.current && !active.current) pending.current.body.mode=next;
@@ -199,14 +200,7 @@ export function useChat() {
             !!request.body.image || request.body.history.some(t => t.image)));
         }
       } else {
-        const outcome = await streamChat(request.body, controller.signal, append, () => new Promise(resolve => {
-          if (controller.signal.aborted) { resolve('cancel'); return; }
-          Alert.alert('유료 AI 요청', '사진을 포함한 질문과 최근 대화를 OpenAI로 전송합니다. 과외 분석도 선택하면 풀이 시도가 있을 때 최근 대화 텍스트로 최대 1회 추가 비용이 발생해요.', [
-            { text: '취소', style: 'cancel', onPress: () => resolve('cancel') },
-            { text: '답변만', onPress: () => resolve('chat') },
-            ...(request.body.mode === '힌트' ? [{ text: '답변과 분석', onPress: () => resolve('both') }] : []),
-          ], { cancelable: true, onDismiss: () => resolve('cancel') });
-        }), msg => { if (active.current === controller) setPhase(msg); });
+        const outcome = await streamChat(request.body, controller.signal, append, msg => { if (active.current === controller) setPhase(msg); });
         analysisAllowed = outcome.analyze;
         paid = outcome.paid;
       }
@@ -311,6 +305,7 @@ export function useChat() {
     notes, manageNote:manage, saveNote:(sessionId:string)=>manage(()=>notebook.saveNote(sessionId)),
     rename:(id:string,title:string)=>manage(()=>records.rename(id,title)), markSolved:(id:string,yes:boolean)=>manage(()=>records.markSolved(id,yes)),
     remove:(id?:string)=>manage(()=>{if (!id || id===session.current) reset(); records.removeSessions(id);}),
+    stopTutorRequests: () => { if (active.current && !pending.current?.offline) cancel(); for (const job of jobs.current) job.abort(); },
     messages, analyses, draft, setDraft, addTranscript, mode, setMode, canSolve, allowSolution, photo, setPhoto, choosePhoto, picking, phase, status, error, offline, setOffline,
     photoCandidate,originalPhoto,confirmPhoto,clearPhoto,cancelPhotoEdit:()=>setPhotoCandidate(null),
     send, retry: respond, reset, cancel, failNext, setFailNext };

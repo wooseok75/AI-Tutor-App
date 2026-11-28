@@ -137,6 +137,28 @@ class TutorTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(events, [{"type": "delta", "text": "힌트"}, {"type": "done"}])
         self.assertIn("input_tokens=10 output_tokens=2", logs.output[-1])
 
+    async def test_coach_history_and_math_transport(self):
+        old = "전체 해설: 이전 최종값은 98765예요."
+        self.body["history"] += [{"role":"assistant", "content":old + " 분모를 어떻게 맞출까요?"}]
+        formula = "\\[\n\\iint_D x\n=\n\\frac{1}{2}\n\\]"
+        def handler(req):
+            body = json.loads(req.content)
+            self.assertNotIn(old, str(body["input"]))
+            self.assertIn("분모를 어떻게 맞출까요?", str(body["input"]))
+            self.assertIn("2~5문장", body["instructions"])
+            events = [{"type":"response.output_text.delta","delta":s} for s in (formula[:2], formula[2:])]
+            events.append({"type":"response.completed","response":{"usage":None}})
+            return httpx2.Response(200, headers={"content-type":"text/event-stream"},
+                                   text="".join("data: "+json.dumps(e)+"\n\n" for e in events))
+        events = await self.sdk_response(handler)
+        self.assertEqual("".join(e.get("text","") for e in events), formula)
+
+    def test_analysis_trigger(self):
+        for text in ("어떻게 풀지 모르겠어", "x=2일 때 이 개념 설명해 줘", "정답만 알려 줘"):
+            self.assertFalse(tutor.attempted(text))
+        for text in ("1/2+1/3=2/5", "양변에서 3을 뺐는데", "이제 이해했어요"):
+            self.assertTrue(tutor.attempted(text))
+
     async def test_sdk_failures(self):
         def timeout(req):
             raise httpx2.ReadTimeout("private detail", request=req)

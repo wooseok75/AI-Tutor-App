@@ -26,7 +26,7 @@ export function Chat({ chat, voiceEntry, history, openNote }: { chat: ChatState;
   return <View style={s.flex}>
     <View style={s.header}><View style={s.flex}><Text numberOfLines={1} style={s.title}>{chat.current?.title || '새 학습'}</Text><Text style={s.caption}>{chat.mode === '풀이' ? '풀이 모드' : 'AI 과외 모드'} · {chat.offline ? '기기 내 모의 대화' : '서버 연결 모드'}</Text></View>
       <IconButton name="book" label="학습 기록" onPress={history}/>
-      <Pressable accessibilityRole="button" accessibilityLabel="채팅 더보기" style={s.choice} onPress={() =>
+      <Pressable accessibilityRole="button" accessibilityLabel="채팅 더보기" disabled={status === 'loading'} style={s.choice} onPress={() =>
         Alert.alert('답변 모드', chat.canSolve ? '다음 질문에 사용할 모드를 선택하세요.' : '풀이 모드를 사용하려면 마이페이지의 학부모 설정을 확인해 주세요.', [
           { text: '취소', style: 'cancel' }, { text: 'AI 과외 모드', onPress: () => chat.setMode('힌트') },
           ...(chat.canSolve ? [{ text: '풀이 모드', onPress: () => chat.setMode('풀이') }] : []),

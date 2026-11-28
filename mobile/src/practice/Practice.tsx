@@ -99,7 +99,7 @@ function Question({item,chat,mock,index,busy,firstSubmitted,run,move,tutor}:Ques
       try{await grade({...item,draft:value},p,mock===1||chat.offline,chat.failNext,mock===2);}
       finally{if(chat.failNext)chat.setFailNext(false);}
     })}/>:<View style={s.panel}><Text style={s.title}>{result.status}</Text>
-      <Text>{result.feedback}</Text>
+      <TutorAnswer text={result.feedback} streaming={false}/>
       {!!result.solution && <TutorAnswer text={result.solution} streaming={false}/>}
       <Action label="다시 풀기" onPress={()=>run(async()=>{store.retry(item.id);draft.current='';setValue('');setDraftError('');})}/></View>}
     <Action label="AI 선생님에게 질문하기" disabled={blocked} onPress={()=>run(async()=>ask())}/>
