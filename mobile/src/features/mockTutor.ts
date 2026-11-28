@@ -14,7 +14,14 @@ export function replyTo(text: string, sample: boolean, mode: Mode, previous: str
     const compact = text.replace(/\s/g, '');
     if (text.includes('시험 중')) return '시험이 끝난 뒤 함께 복습해요. 지금은 알고 있는 정의를 떠올려 보세요.';
     if (/정답만|전체\s*풀이|답만/.test(text)) return '먼저 직접 시도한 부분을 살펴볼게요. 어디까지 풀었나요?';
-    if (!text && photo) return '모의 사진을 받았어요. 이 문제에서 어디까지 풀었나요?';
+    if (!text && photo) return '모의 사진을 받았어요. 먼저 구해야 할 값을 한 줄로 적어 보세요. 어디까지 정리했나요?';
+    if (text.includes('비율판정법')) return '연속된 두 항의 절댓값 비율의 극한을 살펴봐요. 1보다 작으면 절대수렴하고, 1보다 크면 발산해요. 1이면 다른 방법이 필요해요.';
+    if (text.includes('절대수렴')) return '먼저 일반항에 절댓값을 취해 보세요. 부호가 바뀌는 부분은 어떻게 될까요?';
+    if (previous.some(s=>s.includes('절대수렴'))){
+      if (/^n(?:³|\^3)\/5\^?n/.test(compact)) return '부호를 없앤 식이 맞아요. 이제 연속된 두 항의 비율을 살펴볼까요?';
+      if (/모르겠/.test(text)) return '비율판정법에서는 다음 항과 지금 항을 비교해요. 지금 식의 n을 n+1로 바꾸면 다음 항이 어떻게 될까요?';
+    }
+    if (/모르겠|어디서 시작|첫 단계/.test(text)) return '먼저 구해야 할 양을 표시해 보세요. 그 양과 연결되는 조건 하나를 적어 볼까요?';
     if (compact === '1/2+1/3=2/5') {
       return previous.some(s => s.replace(/\s/g, '') === compact)
         ? '종이를 여섯 칸으로 나눠 볼게요. 반 장은 몇 칸일까요?'

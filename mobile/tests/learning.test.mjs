@@ -2,6 +2,16 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { practiceAnalysis, readAnalysis, undecided } from '../src/features/learning.ts';
 import { permittedMode, replyTo, sampleQuestion } from '../src/features/mockTutor.ts';
+import { sessionContext } from '../src/history/context.ts';
+
+test('첫 접근과 개념 질문을 구분하고 이전 풀이 정답을 과외에 복사하지 않는다',()=>{
+  const first=replyTo('절대수렴을 어떻게 풀지 모르겠어',false,'힌트',[],true);
+  assert.match(first,/절댓값/);assert.doesNotMatch(first,/수렴해요|극한값|판정법/);
+  assert.match(replyTo('비율판정법이 뭐야?',false,'힌트'),/극한/);
+  const history=[{id:1,role:'user',text:'문제',offline:false},{id:2,role:'tutor',mode:'풀이',text:'최종 답',status:'complete'}];
+  assert.doesNotMatch(sessionContext(history,false,undefined,'힌트')[1].content,/최종 답/);
+  assert.equal(sessionContext(history,false,undefined,'풀이')[1].content,'최종 답');
+});
 
 function dialogue(...attempts) {
   const previous = [];

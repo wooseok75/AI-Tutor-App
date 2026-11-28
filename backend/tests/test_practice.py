@@ -1,9 +1,13 @@
 import json
+import base64
+from io import BytesIO
+from PIL import Image
 import os
 import unittest
 from unittest.mock import AsyncMock, patch
 
 import httpx2
+import openai
 from fastapi import HTTPException
 from app.main import app
 from app import practice, tutor
@@ -61,10 +65,47 @@ class PracticeTests(unittest.IsolatedAsyncioTestCase):
         with patch.dict(os.environ,TUTOR_PROVIDER="openai",OPENAI_MODEL="test",OPENAI_API_KEY="test-only"), \
                 patch.object(practice,"structured",new_callable=AsyncMock,return_value=result) as stub:
             headers = {"X-Tutor-Approved":"yes"}
-            response = await self.client.post("/practice/generate",json=self.context,headers=headers)
+            buf=BytesIO()
+            Image.new("RGB",(20,20)).save(buf,format="JPEG")
+            photo=base64.b64encode(buf.getvalue()).decode()
+            response = await self.client.post("/practice/generate",json=self.context|{"image":photo},headers=headers)
             self.assertEqual(response.status_code,200)
             stub.assert_awaited_once()
+            self.assertEqual(stub.await_args.args[-1][0]["content"][1]["type"],"input_image")
             check.solution_matches=False
             result.checks=[check,check]
             response = await self.client.post("/practice/generate",json=self.context,headers=headers)
             self.assertEqual(response.status_code,422)
+
+    def test_latex_answers_still_require_correct_arithmetic(self):
+        rows=json.loads(practice.examples.read_text(encoding="utf8"))[0]
+        rows[0]["answer"]=r"$\frac{3}{4}$"
+        ctx=practice.Context(**self.context)
+        practice.validate_pair(practice.Pair(readable=True,problems=rows),ctx)
+        rows[0]["answer"]=r"$\frac{2}{4}$"
+        with self.assertRaises(ValueError):
+            practice.validate_pair(practice.Pair(readable=True,problems=rows),ctx)
+
+    async def test_sdk_serializes_image_schema_and_practice_budget(self):
+        rows=json.loads(practice.examples.read_text(encoding="utf8"))[0]
+        audit=dict(sufficient_conditions=True,solution_matches=True,appropriate_prerequisites=True,answer_hidden=True)
+        captured=[]
+        def handler(request):
+            captured.append(json.loads(request.content))
+            output=json.dumps(dict(readable=True,problems=rows,checks=[audit,audit]))
+            return httpx2.Response(200,json={"status":"completed","output":[{"type":"message","role":"assistant",
+                "content":[{"type":"output_text","text":output,"annotations":[]}]}]})
+        sdk=openai.AsyncOpenAI(api_key="test-only",base_url="http://test.invalid/v1",
+                               http_client=httpx2.AsyncClient(transport=httpx2.MockTransport(handler)))
+        image=BytesIO()
+        Image.new("RGB",(16,16)).save(image,format="JPEG")
+        with patch.dict(os.environ,TUTOR_PROVIDER="openai",OPENAI_API_KEY="test-only",OPENAI_MODEL="text-test",
+                        OPENAI_VISION_MODEL="vision-test",PRACTICE_MODEL="",PRACTICE_OUTPUT_TOKENS="3200"), \
+                patch.object(openai,"AsyncOpenAI",return_value=sdk):
+            response=await self.client.post("/practice/generate",json=self.context|{
+                "image":base64.b64encode(image.getvalue()).decode()},headers={"X-Tutor-Approved":"yes"})
+        self.assertEqual(response.status_code,200)
+        self.assertEqual(len(response.json()["problems"]),2)
+        self.assertEqual(captured[0]["model"],"vision-test")
+        self.assertEqual(captured[0]["max_output_tokens"],3200)
+        self.assertTrue(captured[0]["text"]["format"]["strict"])

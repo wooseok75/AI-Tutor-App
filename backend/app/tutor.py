@@ -15,7 +15,7 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field, StringConstraints, ValidationError, model_validator
 from .photos import BODY_LIMIT, PHOTO_LIMIT, clean_photo
 from . import analysis
-from .coaching import COACH, SOLUTION, attempted, mock_coach
+from .coaching import COACH, SOLUTION, TONE, attempted, mock_coach
 from typing import Annotated
 
 load_dotenv(Path(__file__).resolve().parents[1] / ".env")
@@ -97,8 +97,12 @@ async def generate(q: Question, provider: str):
                 yield line("delta", text=answer[i:i + 4])
         else:
             mode_rule = COACH if q.mode == "힌트" else SOLUTION
+            if q.mode == "힌트" and (not q.history or not q.question or
+                    any(word in q.question for word in ("모르겠", "어디서 시작", "어떻게 풀"))):
+                mode_rule += "\n이번 턴은 첫 접근이에요. 개념 질문은 정의와 예를 설명하고, 문제 질문은 첫 행동 하나를 안내한 뒤 학생의 응답을 기다리세요. 판정 결과나 전체 계산을 앞서 쓰지 마세요."
             turns = []
-            for t in [*q.history, Turn(role="user", content=q.question or "사진 속 문제를 설명해 주세요.", image=q.image)]:
+            photo_request = "사진의 조건에서 시작할 첫 단계 하나를 안내해 주세요." if q.mode == "힌트" else "사진 속 문제를 설명해 주세요."
+            for t in [*q.history, Turn(role="user", content=q.question or photo_request, image=q.image)]:
                 content = t.content
                 if t.image:
                     content = [{"type": "input_text", "text": content}, {"type": "input_image",
@@ -107,7 +111,7 @@ async def generate(q: Question, provider: str):
             has_image = any(t.image for t in q.history) or bool(q.image)
             model = (os.getenv("OPENAI_VISION_MODEL") or "gpt-5.4-mini") if has_image else os.environ["OPENAI_MODEL"]
             async with asyncio.timeout(90), openai.AsyncOpenAI(max_retries=0, timeout=45) as client:
-                stream = await client.responses.create(model=model, instructions=instructions + "\n" + mode_rule,
+                stream = await client.responses.create(model=model, instructions="\n".join((instructions, TONE, mode_rule)),
                                                        input=turns, max_output_tokens=max_output, store=False, stream=True)
                 async with stream:
                     completed = False

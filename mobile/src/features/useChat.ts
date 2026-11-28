@@ -28,6 +28,13 @@ export function useChat() {
     updateDraft(existing => appendTranscript(existing, text));
   }
   const [photo, setPhoto] = useState<Photo | null>(null);
+  const [photoCandidate,setPhotoCandidate]=useState<Photo|null>(null);
+  const [originalPhoto,setOriginalPhoto]=useState<Photo|null>(null);
+  function confirmPhoto(edited:Photo){
+    if(photoCandidate) setOriginalPhoto(photoCandidate);
+    setPhoto(edited);setPhotoCandidate(null);
+  }
+  function clearPhoto(){setPhoto(null);setPhotoCandidate(null);setOriginalPhoto(null);}
   const [picking, setPicking] = useState(false);
   const [phase, setPhase] = useState('');
   const pickerId = useRef(0);
@@ -102,7 +109,9 @@ export function useChat() {
     }
   }, []);
   function setMode(value: Mode) {
-    changeMode(permittedMode(value, solutionAllowed.current));
+    const next=permittedMode(value, solutionAllowed.current);
+    changeMode(next);
+    if (pending.current && !active.current) pending.current.body.mode=next;
   }
   useEffect(() => {
     const running = jobs.current;
@@ -120,7 +129,7 @@ export function useChat() {
     setPicking(true);
     try {
       const next = await pickPhoto(camera);
-      if (next && id === pickerId.current) setPhoto(next);
+      if (next && id === pickerId.current) setPhotoCandidate(next);
     } catch (e) {
       if (id === pickerId.current) Alert.alert('사진을 가져올 수 없어요', e instanceof Error && /[가-힣]/.test(e.message) ? e.message : '다른 사진을 선택하거나 다시 촬영해 주세요.');
     } finally { selecting.current = false; setPicking(false); }
@@ -142,6 +151,9 @@ export function useChat() {
       return;
     }
     request.body = { ...request.body, mode: permittedMode(request.body.mode, solutionAllowed.current) };
+    if (request.body.mode==='힌트' && messages.some(m=>m.role==='tutor' && m.mode==='풀이')) {
+      request.body.history=sessionContext(messages.filter(m=>m.id<request.answerId-1),request.offline,undefined,'힌트');
+    }
     const controller = new AbortController();
     active.current = controller;
     request.partial='';
@@ -232,7 +244,7 @@ export function useChat() {
     if (pending.current || picking || draft.length > 3900 || (!draft.trim() && !photo)) return;
     const id=session.current || randomUUID();
     const latest = [...messages].reverse().find(m=>m.offline===offline && analyses[m.id]?.review.length);
-    const context=sessionContext(messages,offline,latest ? analyses[latest.id] : undefined);
+    const context=sessionContext(messages,offline,latest ? analyses[latest.id] : undefined,permittedMode(mode,solutionAllowed.current));
     const { message, body } = confirmedQuestion(sequence.current+1, draft, photo, hasVoice.current,
       permittedMode(mode, solutionAllowed.current), context);
     try {
@@ -251,7 +263,7 @@ export function useChat() {
     pending.current = { body, answerId: sequence.current, offline, session:id, partial:'' };
     refresh(); selectPhotoId(null);
     setMessages(previous => [...previous, message]);
-    setDraft(''); setPhoto(null);
+    setDraft(''); clearPhoto();
     void respond();
   }
   function cancel() {
@@ -264,7 +276,7 @@ export function useChat() {
   function reset() {
     cancel(); history.current = []; clearAnalysis();
     sequence.current=0; selectPhotoId(null); changeMode('힌트');
-    pickerId.current++; setMessages([]); setPhoto(null); setDraft('');
+    pickerId.current++; setMessages([]); clearPhoto(); setDraft('');
   }
   function openSession(id:string) {
     try {
@@ -277,8 +289,8 @@ export function useChat() {
       const resumeOffline = offline || !!last?.offline;
       changeOffline(resumeOffline);
       if (last?.status==='failed' && user?.role==='user' && user.offline===resumeOffline && !user.missingPhoto) {
-        const body:Question={question:user.text,mode:permittedMode(last.mode ?? '힌트',solutionAllowed.current),
-          history:sessionContext(saved.messages.slice(0,-2),resumeOffline),image:user.photo ? records.photoPixels(user.photo) : undefined};
+        const body:Question={question:user.text,mode:'힌트',
+          history:sessionContext(saved.messages.slice(0,-2),resumeOffline,undefined,'힌트'),image:user.photo ? records.photoPixels(user.photo) : undefined};
         pending.current={body,answerId:last.id,session:id,offline:resumeOffline,partial:last.text};
         setStatus('error'); setError('이전 답변을 완료하지 못했어요. 다시 시도할 수 있어요.');
       }
@@ -300,6 +312,7 @@ export function useChat() {
     rename:(id:string,title:string)=>manage(()=>records.rename(id,title)), markSolved:(id:string,yes:boolean)=>manage(()=>records.markSolved(id,yes)),
     remove:(id?:string)=>manage(()=>{if (!id || id===session.current) reset(); records.removeSessions(id);}),
     messages, analyses, draft, setDraft, addTranscript, mode, setMode, canSolve, allowSolution, photo, setPhoto, choosePhoto, picking, phase, status, error, offline, setOffline,
+    photoCandidate,originalPhoto,confirmPhoto,clearPhoto,cancelPhotoEdit:()=>setPhotoCandidate(null),
     send, retry: respond, reset, cancel, failNext, setFailNext };
 }
 export type ChatState = ReturnType<typeof useChat>;

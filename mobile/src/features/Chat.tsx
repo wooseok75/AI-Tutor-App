@@ -64,7 +64,8 @@ export function Chat({ chat, voiceEntry, history, openNote }: { chat: ChatState;
       </View> : (voice.notice || voiceEntry) ? <Text accessibilityLiveRegion="polite" style={s.caption}>{voice.notice || '마이크를 눌러 질문을 녹음하세요.'}</Text> : null}
       {chat.draft.length > 3900 && <Text style={s.caption}>전송하려면 질문을 3,900자 이내로 줄여 주세요.</Text>}
       {chat.picking && <Text style={s.caption}>사진 준비 중…</Text>}
-      {chat.photo && <View style={s.inline}><View style={s.flex}><PhotoPreview photo={chat.photo} onEdit={chat.setPhoto} /></View><IconButton name="image" label="사진 다시 선택" onPress={chat.choosePhoto} /><IconButton name="close" label="첨부 삭제" onPress={() => chat.setPhoto(null)} /></View>}
+      {chat.photoCandidate && <PhotoPreview photo={chat.photoCandidate} initialEdit onEdit={chat.confirmPhoto} onCancel={chat.cancelPhotoEdit}/>}
+      {chat.photo && <View style={s.inline}><View style={s.flex}><PhotoPreview photo={chat.photo} original={chat.originalPhoto??chat.photo} onEdit={chat.confirmPhoto} /></View><IconButton name="image" label="사진 다시 선택" onPress={chat.choosePhoto} /><IconButton name="close" label="첨부 삭제" onPress={chat.clearPhoto} /></View>}
       <View style={s.inputRow}><IconButton name="image" label="문제 사진 첨부" disabled={chat.picking || voiceBusy} onPress={chat.choosePhoto} />
         <IconButton name={voice.stage === 'recording' ? 'stop' : 'mic'} primary={voice.stage === 'recording'}
           label={voice.stage === 'recording' ? '녹음 종료' : '음성 질문 녹음'} disabled={(voiceBusy && voice.stage !== 'recording') || status !== 'idle' || chat.picking}

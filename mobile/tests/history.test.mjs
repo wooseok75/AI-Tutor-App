@@ -14,6 +14,7 @@ import * as noteModel from '../src/notebook/model.ts';
 import * as grading from '../src/practice/grading.ts';
 import { randomUUID } from 'node:crypto';
 import { permittedMode, replyTo } from '../src/features/mockTutor.ts';
+import * as mockTutor from '../src/features/mockTutor.ts';
 import { confirmedQuestion } from '../src/features/question.ts';
 import { appendTranscript, voiceSession } from '../src/features/voice/session.ts';
 import { createPolicy } from '../src/features/parental/policy.ts';
@@ -65,6 +66,36 @@ function device(t) {
   t.after(()=>{if(sql?.isOpen)sql.close();fs.rmSync(tmp,{recursive:true,force:true});});
   return {boot,notebook:repo=>moduleWith(repo,'notebook/store.ts'),moduleWith,dir:path.join(tmp,'learning-images'),sql:()=>sql};
 }
+test('실패한 풀이 세션을 열고 재시도하면 화면 모드와 실제 전송 모드가 일치한다',async t=>{
+  const d=device(t), repo=d.boot(), modes=[];
+  for(const id of [1,3]){
+    repo.beginTurn('s',{id,text:'사진 문제를 어떻게 풀지 모르겠어',inputs:['text']},'풀이',false);
+    repo.saveReply('s',id+1,id===1?'옛 정답':'',id===1?'complete':'failed','풀이');
+  }
+  const state=[];let i=0;
+  const react={
+    useState(initial){const k=i++;if(!(k in state))state[k]=initial;
+      return [state[k],v=>{state[k]=typeof v==='function'?v(state[k]):v;}];},
+    useRef(initial){return this.useState({current:initial})[0];},useEffect(){},useCallback(fn){return fn;},
+  };
+  // 트랜스파일된 훅은 함수를 분리 호출한다.
+  react.useRef=initial=>react.useState({current:initial})[0];
+  const api=d.moduleWith(repo,'features/useChat.ts',{
+    react,'react-native':{},'./mockTutor':mockTutor,'./photos':{},'expo-crypto':{randomUUID},
+    './voice/session':{},'./question':{confirmedQuestion},'../notebook/store':d.notebook(repo),
+    '../history/context':{sessionContext},'./learning':learning,'./renderSample':{},
+    '../services/chat':{async streamChat(body){modes.push(body.mode);
+      if(body.mode==='힌트')assert.ok(body.history.every(m=>m.content!=='옛 정답'));
+      throw Error('모의 연결 중단');}},
+  });
+  const render=()=>{i=0;return api.useChat();};
+  render().allowSolution(true);assert.ok(render().openSession('s'));
+  assert.equal(render().mode,'힌트');await render().retry();
+  render().setMode('풀이');await render().retry();
+  render().allowSolution(false);await render().retry();
+  assert.deepEqual(modes,['힌트','풀이','힌트']);
+  assert.equal(repo.restore('s').messages.length,4);
+});
 test('사진과 수정한 음성 질문부터 재실행·잠금·오답노트·두 문제 복습까지 이어진다',async t=>{
   const d=device(t);
   let repo=d.boot(), raw=null;
@@ -179,6 +210,8 @@ test('객관식과 수식은 직접 채점하고 복잡한 조건이나 서술�
   for(const p of [{kind:'서술형'},{form:'조건 확인'},{unit_suffix:'m',answer:'0.5m'}])
     assert.equal(grading.localGrade({...base,...p},'0.5'),null);
   assert.equal(grading.localGrade(base,'1/(x-x)'),null);
+  assert.equal(grading.localGrade({...base,answer:'$\\frac{3}{4}$'},'0.75').status,'정답');
+  assert.equal(grading.localGrade({...base,answer:'$\\frac{3}{4}$'},'2/4').status,'오답');
   const p={...base,solution:'저장된 전체 풀이',concept:'통분'}, result={status:'오답',feedback:'모델 피드백'};
   assert.equal(grading.visibleResult(p,null,true),null);
   const locked=grading.visibleResult(p,result,false);

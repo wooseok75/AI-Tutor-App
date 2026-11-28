@@ -7,7 +7,6 @@ import { appendTranscript } from '../features/voice/session';
 import type { ChatState } from '../features/useChat';
 import type { Summary } from '../history/store';
 import type { Note } from '../notebook/model';
-import { review } from '../notebook/store';
 import * as store from './store';
 import { generate, grade } from './service';
 import type { Grade, Problem } from './grading';
@@ -46,8 +45,6 @@ export function Practice({chat,note,session,close,tutor}:Props) {
       <Text style={s.title}>복습 결과</Text>
       <Results rows={rows}/>
       <Action label="첫 번째 문제 다시 보기" onPress={()=>move(0)}/>
-      <Action label={note.state==='복습 완료'?'복습 완료로 표시됨':'복습 완료로 표시'} disabled={note.state==='복습 완료'}
-        onPress={()=>chat.manageNote(()=>review(note.id,'복습 완료'))}/>
     </>}
     {set && <Action label="새로운 유사 문제 생성" disabled={busy} onPress={newPair}/>}
     {history.length>1 && <Action label="저장된 문제 묶음" disabled={busy} onPress={()=>setArchives(!archives)}/>}

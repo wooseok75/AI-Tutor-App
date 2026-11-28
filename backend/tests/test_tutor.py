@@ -69,6 +69,7 @@ class TutorTests(unittest.IsolatedAsyncioTestCase):
         cases = [
             {"image": photo},
             {"image": photo, "question": "3번만 풀어 줘"},
+            {"image": photo, "question": "어떻게 풀지 모르겠어"},
             {"question": "그래프를 다시 봐 줘", "history": [{"role": "user", "content": "첨부한 문제 사진", "image": photo}]},
         ]
         for fields in cases:
@@ -76,6 +77,11 @@ class TutorTests(unittest.IsolatedAsyncioTestCase):
             def handler(req):
                 body = json.loads(req.content)
                 self.assertEqual(body["model"], "test-vision")
+                self.assertIn("해요체", body["instructions"])
+                self.assertIn("첫 연산 하나", body["instructions"])
+                if not self.body.get("history"):
+                    self.assertIn("이번 턴은 첫 접근", body["instructions"])
+                self.assertNotIn(tutor.SOLUTION, body["instructions"])
                 parts = next(t["content"] for t in body["input"] if isinstance(t["content"], list))
                 self.assertEqual(parts[0]["type"], "input_text")
                 self.assertEqual(parts[1]["type"], "input_image")

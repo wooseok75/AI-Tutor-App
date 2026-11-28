@@ -16,6 +16,7 @@ from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field, ValidationError
 
 from .photos import BODY_LIMIT, clean_photo
+from .coaching import TONE
 from .tutor import authorized_provider, read_body, setting
 
 router = APIRouter(prefix="/practice")
@@ -85,7 +86,13 @@ def normalized(value):
 
 def arithmetic(text):
     """숫자와 사칙연산 노드만 해석해 정수·유한 소수·분수를 정확히 계산한다."""
-    source = text.replace("×", "*").replace("÷", "/").replace("−", "-").strip()
+    source = text.strip()
+    if len(source)>120:
+        raise ValueError()
+    if source.startswith("$") and source.endswith("$"):
+        source=source[1:-1]
+    source=re.sub(r"\\(?:d?frac)\{(-?\d+)\}\{(\d+)\}", r"(\1/\2)", source)
+    source = source.replace("×", "*").replace("÷", "/").replace("−", "-").strip()
     if len(source) > 120 or not re.fullmatch(r"[\d.()+*/\s-]+", source):
         raise ValueError()
     tree = ast.parse(source, mode="eval")
@@ -109,42 +116,43 @@ def validate_pair(pair, context):
         raise HTTPException(422, "원본 조건을 확인하기 어려워요. 문제를 선명하게 촬영하거나 조건을 추가해 주세요.")
     seen = {normalized(t) for t in [context.question, *context.previous]}
     if [p.difficulty for p in pair.problems] != ["기본", "응용"]:
-        raise ValueError()
-    weaknesses = {str(c.get("name")) for c in context.weaknesses}
-    targets = set(context.concepts) | weaknesses
+        raise ValueError("난이도 순서")
+    weaknesses = {normalized(str(c.get("name",""))) for c in context.weaknesses}
+    targets = {normalized(c) for c in context.concepts} | weaknesses
     for p in pair.problems:
         visible = [p.title, p.body, *p.choices]
         if not all(v.strip() for v in [*visible, p.concept, p.answer, p.solution, p.explanation, p.rubric, p.purpose]):
-            raise ValueError()
+            raise ValueError("필수 항목")
         if (normalized(p.body) in seen or normalized(p.solution) in normalized(p.body)
                 or any(re.search(r"(?:정답|answer)\s*(?:[:：=]|은\s+|is\s+)|[✅✔☑]|\(정답\)", v, re.I) for v in visible)):
-            raise ValueError()
+            raise ValueError("본문 중복 또는 정답 노출")
         seen.add(normalized(p.body))
         choices = [normalized(c) for c in p.choices]
         if p.kind == "객관식":
             if not 2 <= len(choices) <= 6 or len(set(choices)) != len(choices) or normalized(p.answer) not in choices:
-                raise ValueError()
+                raise ValueError("객관식 선택지 또는 정답")
             # 모바일은 표시한 선택지 원문을 제출하므로 정답도 그 원문으로 저장한다.
             p.answer = p.choices[choices.index(normalized(p.answer))]
         elif choices:
-            raise ValueError()
-        if targets and p.concept not in targets and p.weakness not in targets:
-            raise ValueError()
-        if p.weakness and p.weakness not in weaknesses:
-            raise ValueError()
+            raise ValueError("문제 유형과 선택지")
+        if targets and normalized(p.concept) not in targets and normalized(p.weakness) not in targets:
+            raise ValueError("원본 핵심 개념")
+        if p.weakness and normalized(p.weakness) not in weaknesses:
+            raise ValueError("취약 개념 근거")
         simple = re.fullmatch(r"\s*\$?([\d.()+*/×÷−\s-]+)\$?\s*(?:의 값.*|[을를] 계산.*|과 같은 값.*|\?)", p.body)
         if simple:
             expected = arithmetic(simple[1])
             if any(arithmetic(a) != expected for a in [p.answer, *p.aliases]):
-                raise ValueError()
+                raise ValueError("산술 검산")
 
 
 async def structured(kind, schema, instruction, content):
-    model = os.getenv("PRACTICE_MODEL") or os.environ["OPENAI_MODEL"]
+    has_image = isinstance(content,list) and any(part.get("type")=="input_image" for turn in content for part in turn["content"])
+    model = os.getenv("PRACTICE_MODEL") or (os.getenv("OPENAI_VISION_MODEL") if has_image else None) or os.environ["OPENAI_MODEL"]
     try:
         async with openai.AsyncOpenAI(timeout=40, max_retries=0) as client:
             result = await client.responses.parse(model=model, text_format=schema, store=False,
-                instructions=instruction, input=content,
+                instructions=instruction+"\n"+TONE, input=content,
                 max_output_tokens=setting("PRACTICE_OUTPUT_TOKENS", 3200, 6000) if kind=="generate" else 450)
         if result.usage:
             i, o = result.usage.input_tokens, result.usage.output_tokens
@@ -155,8 +163,20 @@ async def structured(kind, schema, instruction, content):
             logging.getLogger("uvicorn.error").info("practice_%s model=%s input=%d output=%d estimated_usd=%s", kind, model, i, o, estimate)
         if result.status == "completed" and result.output_parsed:
             return result.output_parsed
-    except Exception:
-        pass
+        if getattr(getattr(result,"incomplete_details",None),"reason",None)=="max_output_tokens":
+            raise HTTPException(502,"출력 한도에서 문제 데이터가 끊겼어요. 서버의 연습 출력 설정을 확인해 주세요.")
+    except HTTPException:
+        raise
+    except openai.APITimeoutError:
+        raise HTTPException(504,"AI 응답 시간이 초과됐어요.") from None
+    except openai.APIConnectionError:
+        raise HTTPException(502,"서버가 AI 서비스에 연결하지 못했어요.") from None
+    except openai.RateLimitError:
+        raise HTTPException(429,"AI 요청 한도에 도달했어요. 잠시 후 다시 시도해 주세요.") from None
+    except ValidationError:
+        raise HTTPException(502,"AI의 구조화 응답 형식을 읽지 못했어요.") from None
+    except Exception as error:
+        logging.getLogger("uvicorn.error").warning("practice_%s stage=model exception=%s",kind,type(error).__name__)
     raise HTTPException(502, "연습 요청을 완료하지 못했어요. 잠시 후 다시 시도해 주세요.")
 
 
@@ -205,8 +225,12 @@ aliases는 모든 조건을 충족한 표현만. 서술형은 풀이 과정 평�
             raise HTTPException(422, "생성 문제의 검산을 통과하지 못했어요.")
     try:
         validate_pair(pair, ctx)
-    except (ValueError, SyntaxError, ZeroDivisionError):
-        raise HTTPException(422, "생성된 문제의 조건이나 정답을 검증하지 못했어요.") from None
+    except (ValueError, SyntaxError, ZeroDivisionError) as error:
+        # 계산 라이브러리의 원본 예외에는 답안이 들어갈 수 있어 정해진 분류만 남긴다.
+        reason = str(error) if str(error) in {"난이도 순서","필수 항목","본문 중복 또는 정답 노출","객관식 선택지 또는 정답",
+            "문제 유형과 선택지","원본 핵심 개념","취약 개념 근거","산술 검산"} else "산술 표현"
+        logging.getLogger("uvicorn.error").warning("practice_generate stage=validation reason=%s", reason)
+        raise HTTPException(422, f"생성된 문제를 검증하지 못했어요. 확인 항목은 {reason}예요.") from None
     return {"problems":[dict(p.model_dump(), id=uuid4().hex) for p in pair.problems]}
 
 

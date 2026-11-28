@@ -25,7 +25,9 @@ function product(a:Poly,b:Poly):Poly {
 }
 function polynomial(input:string):Poly {
   if (input.length>100 || /\d\s+\d/.test(input)) throw Error();
-  const source=input.replace(/\s/g,'').replace(/−/g,'-').replace(/×/g,'*').replace(/÷/g,'/');
+  const source=input.trim().replace(/^\$(.+)\$$/,'$1')
+    .replace(/\\(?:d?frac)\{(-?\d+)\}\{(\d+)\}/g,'($1/$2)')
+    .replace(/\s/g,'').replace(/−/g,'-').replace(/×/g,'*').replace(/÷/g,'/');
   const tokens=source.match(/\d+(?:\.\d+)?|[x()+*/^-]/g)??[];
   if (!tokens.length || tokens.join('')!==source) throw Error();
   let i=0;

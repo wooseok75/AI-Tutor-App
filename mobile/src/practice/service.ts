@@ -9,6 +9,14 @@ import * as store from './store';
 import examples from './examples.json';
 
 const running=new Set<string>();
+function failure(stage:string,hint:string,error?:unknown,status?:number){
+  if(typeof __DEV__!=='undefined' && __DEV__)
+    console.warn('[연습]',stage,status??'',error instanceof SyntaxError?'SyntaxError':error instanceof TypeError?'TypeError':'');
+  return Error(hint);
+}
+function read<T>(stage:string,hint:string,operation:()=>T){
+  try{return operation();}catch(e){throw failure(stage,hint,e);}
+}
 async function once<T>(key:string,action:()=>Promise<T>) {
   if(running.has(key)) throw Error('이미 처리 중이에요.');
   running.add(key);
@@ -34,17 +42,24 @@ async function call<T>(path:string,payload:unknown,mockOnly=false):Promise<{data
     }
     const r=await fetch(base+'/practice/'+path,{method:'POST',signal:controller.signal,
       headers:{'Content-Type':'application/json','X-Tutor-Approved':paid?'yes':'no'},body:JSON.stringify(payload)});
-    if(!r.ok) {const message=(await r.json()).detail; throw Error(typeof message==='string'?message:'연습 요청에 실패했어요.');}
+    if(!r.ok) {const message=(await r.json()).detail; throw failure(path,typeof message==='string'?message:'연습 요청에 실패했어요.',undefined,r.status);}
     return {data:await r.json(),mock:!paid};
+  } catch(e){
+    if(controller.signal.aborted) throw failure(path,'연습 요청 시간이 초과됐어요.',e);
+    if(e instanceof SyntaxError) throw failure(path,'서버 응답 형식을 읽지 못했어요.',e);
+    if(e instanceof TypeError) throw failure(path,'서버에 연결하지 못했어요. 네트워크와 서버 주소를 확인해 주세요.',e);
+    throw e;
   } finally {clearTimeout(timer);}
 }
 // 기기 내 시연 자료는 외부 모델에 보내지 않는다.
 export function generate(note:Note,session:Summary,offline:boolean,fail:boolean) {
   return once(note.id,async()=>{
-    const {messages,analyses}=restore(note.session);
+    const {messages,analyses}=read('학습 기록','원본 학습 기록을 읽지 못했어요.',()=>restore(note.session));
     const first=messages[0];
-    if(!first || first.missingPhoto) throw Error('원본 문제와 사진을 확인해 주세요.');
-    const previous=store.previousBodies(note.id);
+    const source=messages.find(m=>m.role==='user' && (m.photo||m.missingPhoto));
+    if(source?.missingPhoto) throw failure('원본 사진','저장된 문제 사진을 찾을 수 없어요.');
+    if(!first || (!first.text.trim() && !source)) throw failure('원본 문제','문제 내용이나 사진이 필요해요.');
+    const previous=read('연습 기록','기존 연습 기록을 읽지 못했어요.',()=>store.previousBodies(note.id));
     const observations=verified(messages,analyses);
     const concepts=[...new Set(Object.values(analyses).flatMap(a=>a.core))].slice(0,16);
     const weaknesses=conceptCards(observations).slice(0,8).map(c=>({name:c.name,errors:[...c.errors],
@@ -61,15 +76,17 @@ export function generate(note:Note,session:Summary,offline:boolean,fail:boolean)
       if(!pair) throw Error('이 원본에 사용할 새 모의 문제가 없어요. 분수 또는 분배법칙 문제로 연습해 주세요.');
       problems=pair.map(p=>({...p,id:randomUUID()} as Problem));
     } else {
-      const result=await call<{problems:Problem[]}>('generate',{...context,image:first.photo?photoPixels(first.photo):null});
-      problems=result.data.problems; mock=result.mock?2:0;
+      const image=source?.photo?read('사진 변환','원본 사진을 읽지 못했어요. 저장된 사진을 확인해 주세요.',()=>photoPixels(source.photo!)):null;
+      const result=await call<{problems:Problem[]}>('generate',{...context,image});
+      problems=result.data?.problems; mock=result.mock?2:0;
       if(!Array.isArray(problems) || problems.length!==2 || problems.some((p,i)=>!p ||
         !['id','title','body','concept','answer','solution','rubric','explanation','unit_suffix'].every(k=>typeof p[k as keyof Problem]==='string') ||
         !['객관식','단답형','서술형'].includes(p.kind) || p.difficulty!==['기본','응용'][i] ||
         ![p.choices,p.aliases].every(list=>Array.isArray(list)&&list.every(v=>typeof v==='string'))))
-        throw Error('문제 형식을 확인하지 못했어요. 다시 시도해 주세요.');
+        throw failure('응답 검증','문제 형식을 확인하지 못했어요. 다시 시도해 주세요.');
     }
-    return store.saveSet(note.id,JSON.stringify({concepts,weaknesses:weaknesses.map(w=>w.name)}),problems,mock);
+    return read('SQLite 저장','생성된 문제를 저장하지 못했어요. 기기 저장 공간을 확인해 주세요.',
+      ()=>store.saveSet(note.id,JSON.stringify({concepts,weaknesses:weaknesses.map(w=>w.name)}),problems,mock));
   });
 }
 export function grade(item:store.Item,problem:Problem,offline:boolean,fail:boolean,mockServer=false) {
