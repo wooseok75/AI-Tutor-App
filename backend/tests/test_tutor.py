@@ -44,17 +44,30 @@ class TutorTests(unittest.IsolatedAsyncioTestCase):
             await stream.aclose()
         self.assertIn("status=cancelled", logs.output[0])
 
-    async def sdk_response(self, handler):
+    async def sdk_response(self, handler, review=None):
+        def transport(req):
+            body = json.loads(req.content)
+            if body.get("instructions") == tutor.coach_review.REVIEW:
+                if review:
+                    return review(body)
+                return self.review_result("step")
+            return handler(req)
         # 실제 SDK가 직렬화와 SSE 파싱을 수행하되 네트워크는 메모리 전송기로 대체한다.
         sdk = openai.AsyncOpenAI(api_key="test-only", base_url="http://test.invalid/v1", max_retries=0,
-                                 http_client=httpx2.AsyncClient(transport=httpx2.MockTransport(handler)))
+                                 http_client=httpx2.AsyncClient(transport=httpx2.MockTransport(transport)))
         with (
             patch.dict("os.environ", {"TUTOR_PROVIDER": "openai", "OPENAI_MODEL": "test", "OPENAI_API_KEY": "test-only"}),
             patch.object(openai, "AsyncOpenAI", return_value=sdk),
         ):
-            response = await self.client.post("/chat", json=self.body, headers={"x-tutor-approved": "yes"})
+            response = await self.client.post("/chat", json=self.body, headers={"x-tutor-approved": "yes", "x-coach-policy": tutor.coach_review.VERSION})
         self.assertEqual(response.status_code, 200)
         return [json.loads(line) for line in response.text.splitlines()]
+
+    @staticmethod
+    def review_result(decision, quote=""):
+        verdict = json.dumps({"decision": decision, "student_quote": quote})
+        return httpx2.Response(200, json={"status":"completed", "output":[{"type":"message",
+            "role":"assistant", "content":[{"type":"output_text","text":verdict,"annotations":[]}]}]})
 
     @staticmethod
     def photo():
@@ -103,7 +116,7 @@ class TutorTests(unittest.IsolatedAsyncioTestCase):
     async def test_photo_errors_and_paid_consent(self):
         self.body = {"mode": "풀이", "image": self.photo()}
         with patch.dict("os.environ", {"TUTOR_PROVIDER": "openai"}):
-            self.assertEqual((await self.client.get("/chat/config")).json(), {"paid": True})
+            self.assertEqual((await self.client.get("/chat/config")).json(), {"paid": True, "coachPolicy": tutor.coach_review.VERSION})
             self.assertEqual((await self.client.post("/chat", json=self.body)).status_code, 428)
         for handler in [lambda req: httpx2.Response(400, text="private image detail"),
                         lambda req: httpx2.Response(503)]:
@@ -152,6 +165,34 @@ class TutorTests(unittest.IsolatedAsyncioTestCase):
                                    text="".join("data: "+json.dumps(e)+"\n\n" for e in events))
         events = await self.sdk_response(handler)
         self.assertEqual("".join(e.get("text","") for e in events), formula)
+
+    async def test_review_before_first_visible_delta(self):
+        problem = "2x²-4x+2=0을 어떻게 풀지 모르겠어."
+        draft = "양변을 나누고 완전제곱식으로 바꾸면 x=1이에요."
+        for question, candidate, decision, quote, visible in [
+            (problem, draft, "block", "", False),
+            (problem, draft, "confirm", "x=1", False),
+            ("제 답은 x=1이에요.", "직접 구한 값이 맞아요.", "confirm", "x=1", True),
+            ("부호를 모르겠어요.", "두 수의 곱이 양수라면 부호는 어떻게 될까요?", "step", "", True),
+        ]:
+            self.body = {"question":question, "mode":"힌트"}
+            def generation(req):
+                events = [{"type":"response.output_text.delta","delta":s} for s in (candidate[:3], candidate[3:])]
+                events.append({"type":"response.completed","response":{"usage":None}})
+                return httpx2.Response(200, headers={"content-type":"text/event-stream"},
+                    text="".join("data: "+json.dumps(e)+"\n\n" for e in events))
+            def review(body):
+                self.assertEqual(body["input"][-1]["content"], candidate)
+                self.assertEqual(body["input"][-2]["content"], question)
+                return self.review_result(decision, quote)
+            events = await self.sdk_response(generation, review)
+            self.assertEqual([e["text"] for e in events if e["type"]=="delta"],
+                             [candidate if visible else tutor.coach_review.FALLBACK])
+        events = await self.sdk_response(generation, lambda _: httpx2.Response(503))
+        self.assertEqual([e["type"] for e in events], ["error"])
+        with patch.dict("os.environ", TUTOR_PROVIDER="openai", OPENAI_API_KEY="test", OPENAI_MODEL="test"):
+            res = await self.client.post("/chat", json=self.body, headers={"x-tutor-approved":"yes"})
+            self.assertEqual(res.status_code, 428)
 
     def test_analysis_trigger(self):
         for text in ("어떻게 풀지 모르겠어", "x=2일 때 이 개념 설명해 줘", "정답만 알려 줘"):

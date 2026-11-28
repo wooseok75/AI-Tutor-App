@@ -13,14 +13,17 @@ export async function streamChat(question: Question, signal: AbortSignal, delta:
   if (!base) throw new Error('모바일 .env에 PC의 서버 주소를 설정해 주세요.');
   const config = await fetch(base + '/chat/config', { signal });
   if (!config.ok) throw new Error('사진 질문을 지원하는 백엔드를 실행해 주세요.');
-  const { paid } = await config.json();
+  const { paid, coachPolicy } = await config.json();
   if (typeof paid !== 'boolean') throw new Error('서버의 과금 설정을 확인할 수 없어요.');
+  const reviewVersion = 'one-step-review-v1';
+  if (paid && question.mode === '힌트' && coachPolicy !== reviewVersion)
+    throw new Error('한 단계 과외 검토 기능이 있는 최신 서버를 실행해 주세요.');
   if (paid && !await approveTutor(signal)) throw new Error('유료 전송을 취소했어요.');
   if (signal.aborted) throw new Error('전송을 취소했어요.');
   const hasPhoto = !!question.image || question.history.some(t => !!t.image);
   phase(hasPhoto ? '사진 전송 중…' : '질문 전송 중…');
   const response = await fetch(base + '/chat', {
-    method: 'POST', signal, headers: { 'Content-Type': 'application/json', 'X-Tutor-Approved': paid ? 'yes' : 'no' }, body: JSON.stringify(question),
+    method: 'POST', signal, headers: { 'Content-Type': 'application/json', 'X-Tutor-Approved': paid ? 'yes' : 'no', 'X-Coach-Policy': reviewVersion }, body: JSON.stringify(question),
   });
   phase(hasPhoto ? '사진 분석 중…' : '답변 생성 중…');
   if (!response.ok) {
