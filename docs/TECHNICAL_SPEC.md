@@ -1,36 +1,32 @@
-# 기술 명세
+# 기술 명세 · 핵심 기능 베이스라인
 
-## 구성
+## 실행 경계
 
-Expo Go 앱은 TypeScript UI, 기기 사진 선택·편집, HTTP 스트림을 담당한다. FastAPI는 요청 검증, 이미지 정리, 모의 응답 또는 OpenAI SDK 호출을 담당한다. Responses API의 스트림을 앱으로 전달한다.
+Expo SDK 58, React Native 0.88, React 19, TypeScript 앱이 입력·표시와 기기 저장을 담당한다. Python 3.12 FastAPI가 검증과 OpenAI 공식 SDK 호출을 담당한다. 앱에는 서버 주소만 포함한다. 버전 재현에는 `mobile/package-lock.json`과 `backend/requirements.txt`를 사용한다.
 
-## 폴더
+## 서버 계약
 
-- mobile/src/components: 재사용 UI, Markdown·MathML 표시
-- mobile/src/features: 홈, 채팅, 사진과 앱 상태
-- mobile/src/services: 서버 스트림 클라이언트
-- backend/app/main.py: FastAPI 앱과 상태 확인
-- backend/app/tutor.py: 요청 검증, 제한, OpenAI 및 모의 스트림
-- backend/app/photos.py: 이미지 크기와 JPEG 검증, 회전 보정, 메타데이터 제거
-- backend/tests 및 mobile/tests: 회귀·단위 테스트
+| 엔드포인트 | 요청과 응답 |
+|---|---|
+| `GET /health`, `GET /chat/config`, `GET /chat/policy` | 서버 상태, 유료 제공자 여부·정책 버전, 현재 프로세스의 정적 생성·검토 지침을 확인한다. |
+| `POST /chat` | JSON의 question, mode, history, 선택적 base64 JPEG를 검증한다. 응답은 줄 단위 JSON으로 delta, done, error를 받는다. UI의 AI 과외 모드는 전송 시 `힌트`, 풀이 모드는 `풀이`다. |
+| `POST /analysis` | 완료된 턴과 학생 메시지 ID를 받아 구조화된 학습 분석을 반환한다. 학생 발화와 인용이 일치하는지 확인하고 근거가 부족하면 보류한다. |
+| `GET /speech/config`, `POST /speech/transcriptions` | 제공자 확인 후 녹음 ID와 audio/mp4 본문을 보낸다. 파일·길이 검증 후 text와 provider를 반환한다. 앱은 전사문을 수정 가능한 초안에 붙인다. |
+| `POST /notebook/detail` | 기존 대화에서 근거 구절을 선택한다. 새 해설을 학생 원문으로 저장하지 않는다. |
+| `POST /practice/generate`, `POST /practice/grade` | 노트 문맥에서 기본·응용 문제를 생성하고 별도 평가가 필요한 답안을 채점한다. 지원되는 객관식·수식은 기기에서 비교한다. |
 
-## API 계약
+### 과외 답변과 비용
 
-- GET /health: 서버 상태
-- GET /chat/config: 실제 제공자 사용 여부
-- POST /chat: 질문 JSON을 받고 줄 단위 JSON 스트림 반환
-- 스트림 이벤트는 delta, done, error 유형
-- 입력은 질문, 풀이·힌트 모드, 최근 대화, 선택 이미지
-- 유료 모드에서 클라이언트의 명시적 동의 헤더가 필요
+서버는 모드에 따라 하나의 생성 지침을 Responses API의 `instructions`로 전달한다. 실제 과외 모드는 초안 전체를 보관하고 독립된 구조화 검토를 거친 뒤 허용된 답변만 delta로 전달한다. 검토가 차단하면 공통 안내를 표시하고, 서비스 오류 시 초안 공개 없이 오류를 반환한다. 풀이 모드는 생성 중 delta를 전송한다. 기존 튜터 대화에서 참고할 질문을 제한하며 학생이 보낸 풀이를 근거로 삼는다. [과외 생성 및 분기](../backend/app/tutor.py) · [검토 기준](../backend/app/coach_review.py)
 
-## 이미지 처리
+실제 요청에는 비용 동의 헤더가 필요하다. 과외 요청에는 앱·서버 간 검토 정책 버전도 맞아야 한다. 취약 개념 분석은 과외 답변 완료 후 유의미한 풀이 단서가 있을 때 별도 요청한다. 답변 검토와 취약 개념 분석은 목적과 호출 시점이 다르다. 기기 SecureStore에서 동의 범위와 서버 주소를 확인한다. 음성 전사, 노트 상세 분석과 연습의 유료 경로는 별도 안내를 따른다.
 
-앱은 사진 한 장을 JPEG로 변환하고 긴 변을 2560px 이하로 제한한다. JPEG 품질 90%를 우선 사용하고 크기 초과 시 78%로 다시 압축한다. 서버 업로드 상한은 4 MiB이며 요청 본문, base64, 이미지 디코딩, 해상도를 검사하고 메타데이터 없는 새 이미지로 인코딩한다. 서버 디스크에는 저장하지 않는다. 후속 질문에는 최근 사진 한 장을 다시 포함할 수 있다.
+### 사진·음성·기록
 
-## 모델과 사용량
+앱은 사진 한 장을 편집하고 긴 변 최대 2560px, 업로드 최대 4 MiB의 JPEG로 전송한다. 서버는 크기·디코딩을 확인하고 메타데이터를 제거한다. 녹음은 최대 30초이며 서버에서도 형식·크기·길이를 확인한다. 실제 튜터 모델에 보내는 음성 질문은 학생이 확인한 텍스트다.
 
-TUTOR_PROVIDER=mock은 키 없이 동작한다. openai는 OPENAI_API_KEY와 OPENAI_MODEL을 사용한다. 사진 포함 요청은 OPENAI_VISION_MODEL을 사용하며 예시 기본값은 gpt-5.4-mini다. Responses API는 스트리밍과 store=False를 사용한다. 출력 토큰과 프로세스별 분당 요청 수를 제한하고 공급자가 보고한 사용량을 기록한다.
+기기의 SQLite `learning.db`는 세션·메시지·첨부·분석·노트·연습 문제와 제출 이력을 연결한다. 사진은 앱 문서 디렉터리의 `learning-images`에서 참조를 관리한다. 세션과 답변 번호를 안정적으로 유지해야 재시도와 분석 근거 연결이 작동한다. 노트 조회 시 같은 개념을 한 카드로 통합하고 원본 분석 이력을 보존한다. 삭제와 마이그레이션은 저장소 계층에 맡긴다. [저장 구조](LEARNING_HISTORY.md) · [오답노트](NOTEBOOK.md) · [연습](PRACTICE.md)
 
-## 보안과 배포 경계
+## 운영 한계
 
-.env는 Git에서 제외한다. EXPO_PUBLIC_ 변수는 앱 번들에 포함되므로 서버 주소 외 비밀을 두지 않는다. 사용자 콘텐츠와 API 키는 로그에 쓰지 않는다. 개발 서버에는 인증이 없고 요청 제한은 단일 프로세스 메모리 기준이다. 공개 배포 전 사용자 인증, 공유 제한기, 전송 보호와 개인정보 운영 절차가 필요하다. 자동 테스트는 SDK 요청을 메모리 전송기로 대체한다.
+사용자 인증과 서버 간 공유 요청 제한, 계정 기반 데이터 복원은 후속 범위다. PIN은 기기 단위 접근 제어다. 모의 테스트는 모델 판독 정확도나 교육 품질을 보증하지 않는다. 실제 서버 배포 요건과 검증 절차는 [인수인계](HANDOFF.md)를 따른다.

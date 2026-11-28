@@ -1,0 +1,178 @@
+[
+  [
+    {
+      "title": "분모 맞추기",
+      "body": "1/4 + 1/2 의 값을 구하세요.",
+      "kind": "단답형",
+      "subject": "수학",
+      "unit": "분수의 덧셈",
+      "concept": "통분",
+      "difficulty": "기본",
+      "choices": [],
+      "answer": "3/4",
+      "aliases": [],
+      "solution": "1/2은 2/4이므로 합은 3/4예요.",
+      "explanation": "1/2은 2/4이므로 합은 3/4예요.",
+      "rubric": "요구한 값 또는 관계를 정확히 표현한다.",
+      "weakness": "",
+      "purpose": "기본 개념 확인",
+      "form": "동치식",
+      "unit_suffix": ""
+    },
+    {
+      "title": "물의 양",
+      "body": "물 2/3 L에 1/4 L를 더했습니다. 모두 몇 L인가요?",
+      "kind": "객관식",
+      "subject": "수학",
+      "unit": "분수의 덧셈",
+      "concept": "통분",
+      "difficulty": "응용",
+      "choices": [
+        "3/7 L",
+        "11/12 L",
+        "5/12 L"
+      ],
+      "answer": "11/12 L",
+      "aliases": [],
+      "solution": "8/12 L와 3/12 L를 더해요.",
+      "explanation": "8/12 L와 3/12 L를 더해요.",
+      "rubric": "요구한 값 또는 관계를 정확히 표현한다.",
+      "weakness": "",
+      "purpose": "다른 상황에 적용",
+      "form": "동치식",
+      "unit_suffix": ""
+    }
+  ],
+  [
+    {
+      "title": "같은 양 고르기",
+      "body": "1/3 + 1/6 과 같은 값을 고르세요.",
+      "kind": "객관식",
+      "subject": "수학",
+      "unit": "분수의 덧셈",
+      "concept": "통분",
+      "difficulty": "기본",
+      "choices": [
+        "2/9",
+        "1/2",
+        "1/3"
+      ],
+      "answer": "1/2",
+      "aliases": [],
+      "solution": "2/6과 1/6을 더하면 3/6이에요.",
+      "explanation": "2/6과 1/6을 더하면 3/6이에요.",
+      "rubric": "요구한 값 또는 관계를 정확히 표현한다.",
+      "weakness": "",
+      "purpose": "기본 개념 확인",
+      "form": "동치식",
+      "unit_suffix": ""
+    },
+    {
+      "title": "리본 비교",
+      "body": "길이가 3/4 m인 리본과 2/3 m인 리본 중 어느 쪽이 얼마나 긴지 이유와 함께 설명하세요.",
+      "kind": "서술형",
+      "subject": "수학",
+      "unit": "분수의 덧셈",
+      "concept": "통분",
+      "difficulty": "응용",
+      "choices": [],
+      "answer": "3/4 m인 리본이 1/12 m 더 길다.",
+      "aliases": [],
+      "solution": "9/12와 8/12를 비교하면 차이는 1/12 m예요.",
+      "explanation": "9/12와 8/12를 비교하면 차이는 1/12 m예요.",
+      "rubric": "비교 방향, 차이와 통분 과정을 각각 확인한다.",
+      "weakness": "",
+      "purpose": "다른 상황에 적용",
+      "form": "조건 확인",
+      "unit_suffix": ""
+    }
+  ],
+  [
+    {
+      "title": "분배법칙",
+      "body": "2(x+1)을 전개한 식을 고르세요.",
+      "kind": "객관식",
+      "subject": "수학",
+      "unit": "일차식",
+      "concept": "분배법칙",
+      "difficulty": "기본",
+      "choices": [
+        "2x+1",
+        "2x+2",
+        "x+2"
+      ],
+      "answer": "2x+2",
+      "aliases": [],
+      "solution": "각 항에 2를 곱해요.",
+      "explanation": "각 항에 2를 곱해요.",
+      "rubric": "요구한 값 또는 관계를 정확히 표현한다.",
+      "weakness": "",
+      "purpose": "기본 개념 확인",
+      "form": "동치식",
+      "unit_suffix": ""
+    },
+    {
+      "title": "상자 속 연필",
+      "body": "한 상자에 연필 x자루와 여분 3자루가 있습니다. 세 상자의 연필 수를 x에 대한 식으로 나타내세요.",
+      "kind": "단답형",
+      "subject": "수학",
+      "unit": "일차식",
+      "concept": "분배법칙",
+      "difficulty": "응용",
+      "choices": [],
+      "answer": "3x+9",
+      "aliases": [],
+      "solution": "3(x+3)으로 나타낼 수 있어요.",
+      "explanation": "3(x+3)으로 나타낼 수 있어요.",
+      "rubric": "요구한 값 또는 관계를 정확히 표현한다.",
+      "weakness": "",
+      "purpose": "다른 상황에 적용",
+      "form": "동치식",
+      "unit_suffix": ""
+    }
+  ],
+  [
+    {
+      "title": "항 묶기",
+      "body": "4x+8과 같은 식을 고르세요.",
+      "kind": "객관식",
+      "subject": "수학",
+      "unit": "일차식",
+      "concept": "분배법칙",
+      "difficulty": "기본",
+      "choices": [
+        "4(x+2)",
+        "4(x+8)",
+        "8(x+1)"
+      ],
+      "answer": "4(x+2)",
+      "aliases": [],
+      "solution": "각 항의 공통인수는 4예요.",
+      "explanation": "각 항의 공통인수는 4예요.",
+      "rubric": "요구한 값 또는 관계를 정확히 표현한다.",
+      "weakness": "",
+      "purpose": "기본 개념 확인",
+      "form": "동치식",
+      "unit_suffix": ""
+    },
+    {
+      "title": "넓이 설명",
+      "body": "가로가 x+2, 세로가 5인 직사각형을 두 부분으로 나누어 넓이 식을 설명하세요.",
+      "kind": "서술형",
+      "subject": "수학",
+      "unit": "일차식",
+      "concept": "분배법칙",
+      "difficulty": "응용",
+      "choices": [],
+      "answer": "5x+10",
+      "aliases": [],
+      "solution": "가로를 x와 2로 나누면 넓이는 5x와 10이에요.",
+      "explanation": "가로를 x와 2로 나누면 넓이는 5x와 10이에요.",
+      "rubric": "요구한 값 또는 관계를 정확히 표현한다.",
+      "weakness": "",
+      "purpose": "다른 상황에 적용",
+      "form": "조건 확인",
+      "unit_suffix": ""
+    }
+  ]
+]

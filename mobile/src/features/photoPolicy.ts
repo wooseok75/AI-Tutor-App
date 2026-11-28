@@ -12,3 +12,7 @@ export async function withPhotoPermission<T>(
   }
   return launch();
 }
+// 원본은 호출자가 별도로 보관하고, 되돌리기용 JPEG는 최근 네 단계까지만 유지한다.
+export function nextPhotoVersion(versions:Photo[], next:Photo){
+  return [...versions.slice(-4),next];
+}

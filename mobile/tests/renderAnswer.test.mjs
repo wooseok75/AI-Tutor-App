@@ -26,3 +26,24 @@ test('답변의 HTML 및 원격 리소스는 활성 콘텐츠로 출력되지 �
   assert.doesNotMatch(html, /<(?:script|img|a)\b/i);
   assert.match(html, /&lt;script&gt;/);
 });
+
+test('기록과 네트워크 조각의 줄바꿈·등호를 Markdown 제목보다 먼저 처리한다', () => {
+  const source = String.raw`\[
+\iint_D \left(\sqrt{x_1^2}+y\right)\,dx\,dy
+
+=
+\int_0^1 \frac{t}{2}\,dt
+\]`;
+  const chunks = [source.slice(0, 2), source.slice(2, -1), source.slice(-1)];
+  const saved = chunks.map(text => JSON.parse(JSON.stringify({text})).text).join('');
+  for (let i = 2; i < saved.length; i++) {
+    assert.doesNotMatch(renderAnswer(saved.slice(0,i)), /<h1>|<math /);
+  }
+  const html = renderAnswer(saved);
+  assert.match(html, /<mfrac>/);
+  assert.match(html, /<msqrt>/);
+  assert.match(html, /∬/);
+  assert.doesNotMatch(html, /<h1>|<pre>/);
+  assert.match(renderAnswer('텍스트 $ x^2 $ 다음'), /<msup>/);
+  assert.doesNotMatch(renderAnswer('~~~tex\n'+source+'\n~~~'), /<math /);
+});

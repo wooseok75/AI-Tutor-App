@@ -1,88 +1,60 @@
-# AI Tutor App
+# AI 튜터
 
-대한민국 수험생이 문제 사진 또는 텍스트 질문으로 풀이를 배우는 Android·iOS용 AI 튜터입니다. 모바일은 Expo, React Native, TypeScript를 사용하고 서버는 FastAPI와 OpenAI Responses API를 사용합니다.
+대한민국 수험생이 사진·텍스트·음성으로 문제를 질문하고, 한 단계씩 직접 풀어 보는 모바일 앱입니다. 학습 세션을 다시 열거나 오답노트에서 근거 대화를 확인하고 기본·응용 문제를 풀 수 있습니다.
 
-## 저장소 구성
+팀원은 [인수인계 문서](docs/HANDOFF.md)에서 UI 파일 지도, APK 준비 절차, 검증 범위를 확인하세요. 제품 요구사항과 API 계약, 사업 가설은 [PRD](docs/PRD.md), [기술 명세](docs/TECHNICAL_SPEC.md), [Lean Canvas](docs/LEAN_CANVAS.md)에 있습니다.
 
-- `mobile/` — Expo 앱, 채팅 UI, 사진 촬영·편집, Markdown·LaTeX 표시
-- `backend/` — FastAPI, Responses API 스트리밍, 이미지 검증과 사용량 로그
-- `docs/` — 제품 요구사항, 기술 명세, Lean Canvas
+## 처음 실행하기 · Windows PowerShell
 
-제품 범위와 현재 설계는 [PRD](docs/PRD.md), [기술 명세](docs/TECHNICAL_SPEC.md), [Lean Canvas](docs/LEAN_CANVAS.md)를 참고하세요.
+Python 3.12, Git, Node.js와 npm, SDK 58 호환 Expo Go를 준비합니다. 최종 자동 검사 환경은 Node.js 26.13.1과 npm 11.20.0입니다. 아래 명령은 저장소 루트에서 시작합니다. 두 터미널을 사용하세요.
 
-## 준비 사항
-
-- Node.js LTS 및 npm
-- Python 3.12
-- Git
-- Android 테스트용 Expo Go. Android Studio는 선택 사항입니다.
-- 실제 AI 응답을 사용할 경우 OpenAI API 키와 Responses API에서 이용 가능한 텍스트 및 이미지 입력 모델
-
-## 백엔드 설정
-
-Windows PowerShell에서:
+**터미널 1 · FastAPI**
 
 ```powershell
 cd backend
-python -m venv .venv
+py -3.12 -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r requirements.txt
-Copy-Item .env.example .env
-```
-
-`backend/.env`의 기본 `TUTOR_PROVIDER=mock`은 API 키 없이 모의 응답을 사용합니다. 실제 OpenAI 호출을 사용할 때에만 키를 `OPENAI_API_KEY`에 입력하고 `TUTOR_PROVIDER=openai`로 바꾸세요. `OPENAI_MODEL`에는 텍스트 모델을, `OPENAI_VISION_MODEL`에는 이미지 입력 모델을 지정합니다. 키는 백엔드 환경 파일에만 두며 Git에서 제외됩니다.
-
-서버 실행:
-
-```powershell
+if (!(Test-Path .env)) { Copy-Item .env.example .env }
 .\.venv\Scripts\python.exe -m uvicorn app.main:app --host 0.0.0.0 --port 8001 --no-proxy-headers
 ```
 
-PC에서 <http://127.0.0.1:8001/health> 를 열어 `ok`를 확인합니다. 개발 서버는 인증이 없으므로 신뢰할 수 있는 로컬 네트워크에서만 사용하세요. 실제 호출 모드에서는 요청마다 비용 동의를 받습니다. 키와 이미지 파일은 로그에 남기지 않습니다.
+PC에서 `http://127.0.0.1:8001/health`를 열면 `{"status":"ok"}`가 표시됩니다. `/chat/config`에서 제공자 과금 여부와 과외 정책 버전 `one-step-review-v1`을 확인합니다. 서버 코드나 환경 설정을 변경하면 서버를 재시작하세요.
 
-## Android 앱 실행
-
-다른 PowerShell에서:
+**터미널 2 · 모바일**
 
 ```powershell
 cd mobile
-npm ci
-Copy-Item .env.example .env
+npm.cmd ci
+if (!(Test-Path .env)) { Copy-Item .env.example .env }
 ipconfig
 ```
 
-`mobile/.env`의 `EXPO_PUBLIC_API_BASE_URL`을 PC의 Wi-Fi IPv4 주소로 지정합니다. 예를 들면 `http://192.168.0.10:8001`입니다. 이 변수는 앱 번들에서 볼 수 있으므로 서버 주소 외 비밀값을 넣지 마세요. PC와 스마트폰을 같은 Wi-Fi에 연결합니다.
+`mobile/.env`에서 `EXPO_PUBLIC_API_BASE_URL=http://192.168.0.10:8001`의 예시 주소를 PC의 Wi-Fi IPv4로 바꿉니다. 같은 Wi-Fi에 연결된 스마트폰 브라우저에서 그 주소의 `/health`가 열리는지 먼저 확인하세요. 접속이 안 되면 PC의 사설 네트워크 방화벽과 Wi-Fi 기기 간 연결을 확인합니다.
 
 ```powershell
 npm.cmd start -- --go --lan --port 8082
 ```
 
-Expo Go로 터미널의 QR 코드를 스캔합니다. 카메라 권한을 허용하면 문제를 촬영할 수 있으며 갤러리 선택과 미리보기 편집도 지원합니다.
+Expo Go에서 QR 코드를 스캔합니다. 서버 주소를 바꾸면 Expo 개발 서버를 재시작하고 앱을 다시 로드하세요.
 
-## 비용 없이 테스트
+## 키 없이 개발하기
 
-백엔드 기본 모의 모드 또는 앱의 **마이페이지 → 기기 내 모의 답변**을 사용하세요. 백엔드 모의 모드는 사진 파일의 형식과 크기를 검증하고 모의 스트림을 돌려주지만 이미지 내용은 분석하지 않습니다.
+- **기기 내 모의 답변**은 마이페이지에서 켭니다. 서버 없이 화면과 학습 기록 흐름을 확인할 수 있습니다.
+- **서버 모의 모드**는 두 제공자를 `mock`으로 둔 뒤 기기 내 모의를 끄면 됩니다. 사진·음성 업로드와 서버 응답 경로를 비용 없이 점검합니다. 모의 응답은 실제 이미지 판독이나 전사 품질을 나타내지 않습니다.
+- **실제 연결**에는 백엔드의 `OPENAI_API_KEY`, `OPENAI_MODEL`, 사진용 `OPENAI_VISION_MODEL`과 `TUTOR_PROVIDER=openai`가 필요합니다. 유료 전사는 `STT_PROVIDER=openai`와 접근 가능한 `OPENAI_STT_MODEL`을 사용합니다. 프로젝트를 처음 내려받으면 모의 모드로 실행하세요.
 
-## 검사 명령
+최초 유료 채팅 동의는 기기에 저장하고 마이페이지에서 철회합니다. 과외는 생성과 공개 전 검토에 최대 2회, 풀이는 생성 1회 호출합니다. 학생 풀이 분석 조건에 해당하면 별도 분석이 최대 1회 추가됩니다. 전사와 오답노트 상세 분석, 연습 생성·AI 채점은 별도 비용 경로입니다. 키는 서버 환경에만 둡니다.
+
+## 회귀 검사
 
 ```powershell
-# backend 폴더에서
+# backend 폴더
 .\.venv\Scripts\python.exe -m unittest discover -s tests -v
 
-# mobile 폴더에서
-npx.cmd tsc --noEmit
+# mobile 폴더
+npx.cmd --no-install tsc --noEmit --noUnusedLocals --noUnusedParameters
 node --test tests/*.test.mjs
-npx.cmd expo export --platform android
+npx.cmd --no-install expo export --platform android
 ```
 
-실제 모델 응답 품질, 카메라 권한 대화상자, 기기별 UI는 각 모델과 기기에서 확인해야 합니다.
-
-## Git과 환경 파일
-
-`backend/.env`, `mobile/.env`, 가상환경, 의존성 폴더, Expo 캐시, 빌드 결과, 로그, 임시 파일은 Git에서 제외합니다. 예시 환경 파일에는 빈 API 키와 예시 서버 주소만 둡니다. 커밋 전에 다음 명령으로 제외 상태를 확인하세요.
-
-```powershell
-git check-ignore backend/.env mobile/.env backend/.venv mobile/node_modules mobile/.expo
-git status --short
-```
-
-기존 커밋 이력은 유지합니다. 키가 노출된 것이 발견되면 해당 키를 폐기하고 공개 전에 이력 정리 범위를 검토해야 합니다.
+마지막 명령은 Android용 JavaScript 번들을 생성합니다. 스마트폰에 설치할 APK는 별도 빌드가 필요합니다. [APK 인수인계](docs/HANDOFF.md)
