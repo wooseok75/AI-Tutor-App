@@ -86,6 +86,18 @@ class PracticeTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(ValueError):
             practice.validate_pair(practice.Pair(readable=True,problems=rows),ctx)
 
+    async def test_truncated_and_malformed_outputs_have_distinct_errors(self):
+        for status, message in [("incomplete","출력 한도"),("completed","구조화 응답 형식")]:
+            def handler(req):
+                return httpx2.Response(200,json={"status":status,"incomplete_details":{"reason":"max_output_tokens"},
+                    "output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"{","annotations":[]}]}]})
+            sdk=openai.AsyncOpenAI(api_key="test-only",base_url="http://test.invalid/v1",
+                                   http_client=httpx2.AsyncClient(transport=httpx2.MockTransport(handler)))
+            with patch.dict(os.environ,TUTOR_PROVIDER="openai",OPENAI_API_KEY="test-only",OPENAI_MODEL="test"), patch.object(openai,"AsyncOpenAI",return_value=sdk):
+                response=await self.client.post("/practice/generate",json=self.context,headers={"X-Tutor-Approved":"yes"})
+            self.assertEqual(response.status_code,502)
+            self.assertIn(message,response.json()["detail"])
+
     async def test_sdk_serializes_image_schema_and_practice_budget(self):
         rows=json.loads(practice.examples.read_text(encoding="utf8"))[0]
         audit=dict(sufficient_conditions=True,solution_matches=True,appropriate_prerequisites=True,answer_hidden=True)

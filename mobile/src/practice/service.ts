@@ -22,7 +22,7 @@ async function once<T>(key:string,action:()=>Promise<T>) {
   running.add(key);
   try{return await action();} finally{running.delete(key);}
 }
-async function call<T>(path:string,payload:unknown,mockOnly=false):Promise<{data:T;mock:boolean}> {
+async function call<T>(path:string,payload:unknown,mockOnly=false,requestId=randomUUID()):Promise<{data:T;mock:boolean}> {
   const base=process.env.EXPO_PUBLIC_API_BASE_URL?.trim().replace(/\/$/,'');
   if(!base) throw Error('서버 주소를 확인해 주세요.');
   const controller=new AbortController(), timer=setTimeout(()=>controller.abort(),90000);
@@ -41,7 +41,7 @@ async function call<T>(path:string,payload:unknown,mockOnly=false):Promise<{data
       if(!yes) throw Error('요청을 취소했어요.');
     }
     const r=await fetch(base+'/practice/'+path,{method:'POST',signal:controller.signal,
-      headers:{'Content-Type':'application/json','X-Tutor-Approved':paid?'yes':'no'},body:JSON.stringify(payload)});
+      headers:{'X-Practice-Request':requestId,'Content-Type':'application/json','X-Tutor-Approved':paid?'yes':'no'},body:JSON.stringify(payload)});
     if(!r.ok) {const message=(await r.json()).detail; throw failure(path,typeof message==='string'?message:'연습 요청에 실패했어요.',undefined,r.status);}
     return {data:await r.json(),mock:!paid};
   } catch(e){
@@ -54,18 +54,29 @@ async function call<T>(path:string,payload:unknown,mockOnly=false):Promise<{data
 // 기기 내 시연 자료는 외부 모델에 보내지 않는다.
 export function generate(note:Note,session:Summary,offline:boolean,fail:boolean) {
   return once(note.id,async()=>{
+    if(session.id!==note.session) throw Error('학습 기록을 다시 열어 주세요.');
+    const requestId=randomUUID();
+    try {
     const {messages,analyses}=read('학습 기록','원본 학습 기록을 읽지 못했어요.',()=>restore(note.session));
     const first=messages[0];
-    const source=messages.find(m=>m.role==='user' && (m.photo||m.missingPhoto));
+    const source=first;
+    // 첫 질문에 붙은 사진만 원본이다. 다른 사진이나 명시적 새 문제 이후의 자료는 제외한다.
+    const boundary=messages.findIndex((m,i)=>i>0 && m.role==='user' &&
+      (m.missingPhoto || (m.photo && m.photo.uri!==first.photo?.uri) || /(?:다른|새로운|다음|별개)\s*문제/.test(m.text)));
+    const original=boundary<0?messages:messages.slice(0,boundary);
     if(source?.missingPhoto) throw failure('원본 사진','저장된 문제 사진을 찾을 수 없어요.');
-    if(!first || (!first.text.trim() && !source)) throw failure('원본 문제','문제 내용이나 사진이 필요해요.');
+    if(!first || (!first.text.trim() && !first.photo)) throw failure('원본 문제','문제 내용이나 사진이 필요해요.');
+    if (!first.photo && boundary>=0 && /^(?:이거|이 문제|사진|모르겠|어떻게|도와)/.test(first.text.trim()) && first.text.length<20)
+      throw Error('원본 문제를 특정하기 어려워요. 새 학습에서 문제와 사진을 함께 질문해 주세요.');
     const previous=read('연습 기록','기존 연습 기록을 읽지 못했어요.',()=>store.previousBodies(note.id));
-    const observations=verified(messages,analyses);
-    const concepts=[...new Set(Object.values(analyses).flatMap(a=>a.core))].slice(0,16);
+    const observations=verified(original,analyses).filter(a=>original.some(m=>m.id===a.answer));
+    const attempts=original.filter(m=>m.role==='user' && m.id!==first.id && m.text.trim())
+      .slice(-5).map(m=>({id:m.id,text:m.text.slice(0,350)}));
+    const concepts=[...new Set(observations.flatMap(a=>a.data.core))].slice(0,16);
     const weaknesses=conceptCards(observations).slice(0,8).map(c=>({name:c.name,errors:[...c.errors],
       confidence:c.latest.data.confidence,state:c.latest.data.state,understood:c.understood,
       review:[...c.review].slice(0,6),evidence:[...c.evidence].slice(-3).map(([id,quote])=>({id,quote:quote.slice(0,350)}))}));
-    const context={question:first.text.slice(0,4000),subject:session.subject,unit:session.unit,concepts,weaknesses,previous};
+    const context={question:first.text.slice(0,4000),attempts,concepts,weaknesses,previous};
     let mock=offline||messages.some(m=>m.offline)?1:0;
     let problems:Problem[];
     if(mock){
@@ -77,7 +88,7 @@ export function generate(note:Note,session:Summary,offline:boolean,fail:boolean)
       problems=pair.map(p=>({...p,id:randomUUID()} as Problem));
     } else {
       const image=source?.photo?read('사진 변환','원본 사진을 읽지 못했어요. 저장된 사진을 확인해 주세요.',()=>photoPixels(source.photo!)):null;
-      const result=await call<{problems:Problem[]}>('generate',{...context,image});
+      const result=await call<{problems:Problem[]}>('generate',{...context,image},false,requestId);
       problems=result.data?.problems; mock=result.mock?2:0;
       if(!Array.isArray(problems) || problems.length!==2 || problems.some((p,i)=>!p ||
         !['id','title','body','concept','answer','solution','rubric','explanation','unit_suffix'].every(k=>typeof p[k as keyof Problem]==='string') ||
@@ -87,6 +98,10 @@ export function generate(note:Note,session:Summary,offline:boolean,fail:boolean)
     }
     return read('SQLite 저장','생성된 문제를 저장하지 못했어요. 기기 저장 공간을 확인해 주세요.',
       ()=>store.saveSet(note.id,JSON.stringify({concepts,weaknesses:weaknesses.map(w=>w.name)}),problems,mock));
+    } catch(error) {
+      if(typeof __DEV__!=='undefined' && __DEV__) console.warn('[연습] generate failed',requestId);
+      throw error;
+    }
   });
 }
 export function grade(item:store.Item,problem:Problem,offline:boolean,fail:boolean,mockServer=false) {

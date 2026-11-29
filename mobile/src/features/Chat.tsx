@@ -49,6 +49,9 @@ export function Chat({ chat, voiceEntry, history, openNote }: { chat: ChatState;
         {!!m.text && (m.role === 'tutor'
           ? <TutorAnswer text={m.text} streaming={status === 'loading' && messages[messages.length - 1].id === m.id} />
           : <Text selectable style={[s.body, s.light]}>{m.text}</Text>)}
+        {m.role==='tutor' && m.status==='complete' && m.id===messages.at(-1)?.id &&
+          m.offline===chat.offline && status==='idle' && !voiceBusy &&
+          <Pressable accessibilityRole="button" onPress={chat.regenerate}><Text style={s.selectedText}>답변 다시 생성</Text></Pressable>}
         {chat.analyses[m.id]?.confidence === '충분한 근거' && !!chat.analyses[m.id].review[0] &&
           <Text style={s.caption}>다시 살펴볼 개념 · {chat.analyses[m.id].review[0]}</Text>}
       </View>)}

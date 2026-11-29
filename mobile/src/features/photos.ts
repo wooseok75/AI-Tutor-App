@@ -6,6 +6,8 @@ import { withPhotoPermission, type Photo, type Rect } from './photoPolicy';
 
 // 편집 결과는 메모리에서만 보관하고 네이티브 모듈이 만든 캐시 사본을 즉시 정리한다.
 export async function preparePhoto(source: Photo, action?: 'rotate' | Rect): Promise<Photo> {
+  if (source.uri.startsWith('file:') && !new File(source.uri).exists)
+    throw new Error('선택한 사진 파일을 찾을 수 없어요. 다시 선택해 주세요.');
   const context = ImageManipulator.manipulate(source.uri, { maxWidth: 2560, maxHeight: 2560 });
   try {
     if (action === 'rotate') context.rotate(90);
@@ -18,7 +20,7 @@ export async function preparePhoto(source: Photo, action?: 'rotate' | Rect): Pro
       for (const compress of [0.9, 0.78]) {
         const result = await pixels.saveAsync({ format: SaveFormat.JPEG, compress, base64: true });
         try {
-          if (result.base64 && result.base64.length <= 4 * Math.ceil(4 * 1024 * 1024 / 3)) {
+          if (result.width > 0 && result.height > 0 && result.base64?.startsWith('/9j/') && result.base64.length <= 4 * Math.ceil(4 * 1024 * 1024 / 3)) {
             return { uri: 'data:image/jpeg;base64,' + result.base64, width: result.width, height: result.height };
           }
         } finally {
