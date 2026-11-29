@@ -1,0 +1,50 @@
+services:
+  - type: web
+    name: ai-tutor-api
+    runtime: python
+    plan: free
+    autoDeployTrigger: off
+    buildCommand: pip install -r backend/requirements.txt
+    startCommand: uvicorn app.main:app --app-dir backend --host 0.0.0.0 --port "$PORT" --workers 1 --no-proxy-headers
+    healthCheckPath: /health
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.12.9
+      - key: WEB_PUBLIC_DEMO
+        value: "1"
+      - key: TUTOR_PROVIDER
+        value: mock
+      - key: STT_PROVIDER
+        value: mock
+      - key: WEB_ALLOWED_ORIGINS
+        sync: false
+  - type: web
+    name: ai-tutor-web
+    runtime: static
+    autoDeployTrigger: off
+    buildCommand: cd mobile && npm ci && npx expo export --platform web
+    staticPublishPath: ./mobile/dist
+    envVars:
+      - key: NODE_VERSION
+        value: 26.13.1
+      - key: EXPO_PUBLIC_API_BASE_URL
+        sync: false
+    headers:
+      - path: /*
+        name: Cross-Origin-Opener-Policy
+        value: same-origin
+      - path: /*
+        name: Cross-Origin-Embedder-Policy
+        value: require-corp
+      - path: /*
+        name: X-Content-Type-Options
+        value: nosniff
+      - path: /*
+        name: Referrer-Policy
+        value: no-referrer
+      - path: /*
+        name: Permissions-Policy
+        value: "camera=(self), microphone=(self), geolocation=()"
+      - path: /*
+        name: X-Frame-Options
+        value: DENY
