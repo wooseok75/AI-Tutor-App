@@ -439,3 +439,28 @@ test('최초 이용 동의, 재실행, 철회, 조건부 분석을 전송 경계
   await assert.rejects(app.send());assert.equal(posts,2);assert.equal(alerts,3);
   stored='obsolete-consent';assert.equal(app.consent.tutorApproved(),false);
 });
+
+test('출제는 노트의 첫 문제와 그 사진만 사용하고 다른 문제 이후의 근거를 제외한다',async t=>{
+  const d=device(t),repo=d.boot(),notes=d.notebook(repo);
+  function turn(id,text,photo){
+    repo.beginTurn('A',{id,text,inputs:['text'],photo},'힌트',false);
+    repo.saveReply('A',id+1,'답변','complete','힌트');
+  }
+  turn(1,'분수 1/2+1/3');turn(3,'분모를 맞췄어요.');
+  turn(5,'다른 문제',{uri:'data:image/jpeg;base64,YWJj',width:1,height:1});
+  turn(7,'화학 결합');
+  notes.saveNote('A');const note=notes.listNotes()[0],summary=repo.summaries()[0];
+  const store=d.moduleWith(repo,'practice/store.ts',{'expo-crypto':{randomUUID}});
+  let sent;
+  const fetch=async(url,opts)=>url.endsWith('/config')?{ok:true,json:async()=>({paid:false})}:
+    (sent=JSON.parse(opts.body),{ok:false,status:422,json:async()=>({detail:'모의 검증 실패'})});
+  const key='EXPO_PUBLIC_API_BASE_URL',old=process.env[key];process.env[key]='http://test.invalid';
+  t.after(()=>{if(old===undefined)delete process.env[key];else process.env[key]=old;});
+  const service=d.moduleWith(repo,'practice/service.ts',{'react-native':{},'expo/fetch':{fetch},'expo-crypto':{randomUUID},
+    '../notebook/model':noteModel,'./grading':grading,'./examples.json':[],'./store':store});
+  await assert.rejects(service.generate(note,{...summary,id:'B'},false,false),/다시 열어/);
+  await assert.rejects(service.generate(note,summary,false,false),/모의 검증 실패/);
+  assert.equal(sent.image,null);assert.equal(sent.question,summary.title);
+  assert.deepEqual(sent.attempts,[{id:3,text:'분모를 맞췄어요.'}]);
+  assert.deepEqual(store.sets(note.id),[]);
+});
