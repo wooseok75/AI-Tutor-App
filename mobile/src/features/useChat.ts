@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Alert, Keyboard } from 'react-native';
+import { Alert, Keyboard, Platform } from 'react-native';
 import { type Message, type Mode, permittedMode, replyTo } from './mockTutor';
 import { pickPhoto } from './photos';
 import type { Photo } from './photoPolicy';
@@ -42,7 +42,7 @@ export function useChat() {
   const [mode, changeMode] = useState<Mode>('힌트');
   const solutionAllowed = useRef(false);
   const [canSolve, setCanSolve] = useState(false);
-  const [offline, changeOffline] = useState(false);
+  const [offline, changeOffline] = useState(Platform?.OS==='web');
   const [status, setStatus] = useState<'idle' | 'loading' | 'error'>('idle');
   const [error, setError] = useState('');
   const [failNext, setFailNext] = useState(false);

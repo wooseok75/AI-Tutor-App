@@ -1,5 +1,5 @@
 import { Alert } from 'react-native';
-import { fetch } from 'expo/fetch';
+import { fetch } from '../services/transport';
 import { randomUUID } from 'expo-crypto';
 import { restore, photoPixels, type Summary } from '../history/store';
 import { conceptCards, verified, type Note } from '../notebook/model';

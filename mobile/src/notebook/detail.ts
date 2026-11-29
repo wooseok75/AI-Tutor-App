@@ -1,5 +1,5 @@
 import { Alert } from 'react-native';
-import { fetch } from 'expo/fetch';
+import { fetch } from '../services/transport';
 import { restore } from '../history/store';
 import { asPassages, mockPicks, revision, selectPacket, type Note, type Picked } from './model';
 import { cache, listNotes } from './store';

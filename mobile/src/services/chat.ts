@@ -1,5 +1,5 @@
 import { approveTutor, tutorApproved } from './tutorConsent';
-import { fetch } from 'expo/fetch';
+import { fetch } from './transport';
 import type { Mode } from '../features/mockTutor';
 import { readAnalysis, type LearningTurn } from '../features/learning';
 

@@ -45,7 +45,7 @@ function device(t) {
         sql.exec('BEGIN');try{fn();sql.exec('COMMIT');}catch(e){sql.exec('ROLLBACK');throw e;}
       }};
   }
-  const bindings={'expo-sqlite':{openDatabaseSync},'expo-file-system':{File,Directory,Paths:{document:tmp}},
+  const bindings={'expo-sqlite':{openDatabaseSync},'./photoFiles':{File,Directory,Paths:{document:tmp},photoDisplayUri:uri=>uri},
     './schema':schema,'../features/learning':learning};
   const require=createRequire(import.meta.url);
   const source=fs.readFileSync(new URL('../src/history/store.ts',import.meta.url),'utf8');
@@ -125,11 +125,11 @@ test('사진과 수정한 음성 질문부터 재실행·잠금·오답노트·�
   assert.equal(sessionContext(saved.messages,true).length,4);
   assert.equal(noteModel.conceptCards(verified(saved.messages,saved.analyses))[0].name,'통분');
   notes.saveNote('A');const note=notes.listNotes()[0];
-  const detail=d.moduleWith(repo,'notebook/detail.ts',{'react-native':{},'expo/fetch':{},'./model':noteModel,'./store':notes});
+  const detail=d.moduleWith(repo,'notebook/detail.ts',{'react-native':{},'../services/transport':{},'./model':noteModel,'./store':notes});
   await detail.analyzeNote(note,true,false);assert.ok(notes.listNotes()[0].detail);
   const store=d.moduleWith(repo,'practice/store.ts',{'expo-crypto':{randomUUID}});
   const examples=JSON.parse(fs.readFileSync(new URL('../src/practice/examples.json',import.meta.url),'utf8'));
-  const service=d.moduleWith(repo,'practice/service.ts',{'react-native':{},'expo/fetch':{},'expo-crypto':{randomUUID},
+  const service=d.moduleWith(repo,'practice/service.ts',{'react-native':{},'../services/transport':{},'expo-crypto':{randomUUID},
     '../notebook/model':noteModel,'./examples.json':examples,'./grading':grading,'./store':store});
   const pair=await service.generate(note,repo.summaries()[0],true,false);
   for(const item of store.items(pair)){
@@ -160,7 +160,7 @@ test('연습 생성, 재시작, 중복 채점, 도움과 복습 기록, 삭제�
   repo=d.boot();
   function modules(){
     const crypto={randomUUID}, store=d.moduleWith(repo,'practice/store.ts',{'expo-crypto':crypto});
-    const service=d.moduleWith(repo,'practice/service.ts',{'react-native':{},'expo/fetch':{fetch:()=>assert.fail('외부 요청')},
+    const service=d.moduleWith(repo,'practice/service.ts',{'react-native':{},'../services/transport':{fetch:()=>assert.fail('외부 요청')},
       'expo-crypto':crypto,'../notebook/model':noteModel,'./examples.json':examples,'./grading':grading,'./store':store});
     return {store,service};
   }
@@ -234,7 +234,7 @@ test('서버 모의 생성·채점의 중복과 손상된 응답은 저장하지
   };
   const key='EXPO_PUBLIC_API_BASE_URL',old=process.env[key];process.env[key]='http://test.invalid';
   t.after(()=>{if(old===undefined) delete process.env[key];else process.env[key]=old;});
-  const api=d.moduleWith(repo,'practice/service.ts',{'react-native':{},'expo/fetch':{fetch},'expo-crypto':crypto,
+  const api=d.moduleWith(repo,'practice/service.ts',{'react-native':{},'../services/transport':{fetch},'expo-crypto':crypto,
     '../notebook/model':noteModel,'./examples.json':[],'./grading':grading,'./store':store});
   await assert.rejects(api.generate(note,summary,false,false));assert.deepEqual(store.sets(note.id),[]);
   payload={problems:pair};
@@ -345,7 +345,7 @@ test('상세 분석 서비스는 중복 호출을 막고 실패 시 이전 결�
   const api={};
   const js=ts.transpile(fs.readFileSync(new URL('../src/notebook/detail.ts',import.meta.url),'utf8'),
     {module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022});
-  const deps={'react-native':{},'expo/fetch':{fetch},'../history/store':repo,'./model':noteModel,'./store':notes};
+  const deps={'react-native':{},'../services/transport':{fetch},'../history/store':repo,'./model':noteModel,'./store':notes};
   new Function('require','exports','process',js)(name=>deps[name],api,{env:{EXPO_PUBLIC_API_BASE_URL:'http://test.invalid'}});
   await Promise.all([api.analyzeNote(note,false,false),api.analyzeNote(note,false,false)]);
   const cached=notes.listNotes()[0];
@@ -424,7 +424,7 @@ test('최초 이용 동의, 재실행, 철회, 조건부 분석을 전송 경계
       posts++;assert.equal(opts.headers['X-Tutor-Approved'],'yes');
       return new Response(JSON.stringify({type:'done',analysisSuggested:suggest})+'\n');
     };
-    const chat=d.moduleWith(null,'services/chat.ts',{'./tutorConsent':consent,'expo/fetch':{fetch},'../features/learning':learning});
+    const chat=d.moduleWith(null,'services/chat.ts',{'./tutorConsent':consent,'./transport':{fetch},'../features/learning':learning});
     return {consent,chat,send:()=>chat.streamChat({question:'질문',mode:'힌트',history:[]},new AbortController().signal,()=>{},()=>{})};
   }
   let app=boot();
@@ -456,7 +456,7 @@ test('출제는 노트의 첫 문제와 그 사진만 사용하고 다른 문제
     (sent=JSON.parse(opts.body),{ok:false,status:422,json:async()=>({detail:'모의 검증 실패'})});
   const key='EXPO_PUBLIC_API_BASE_URL',old=process.env[key];process.env[key]='http://test.invalid';
   t.after(()=>{if(old===undefined)delete process.env[key];else process.env[key]=old;});
-  const service=d.moduleWith(repo,'practice/service.ts',{'react-native':{},'expo/fetch':{fetch},'expo-crypto':{randomUUID},
+  const service=d.moduleWith(repo,'practice/service.ts',{'react-native':{},'../services/transport':{fetch},'expo-crypto':{randomUUID},
     '../notebook/model':noteModel,'./grading':grading,'./examples.json':[],'./store':store});
   await assert.rejects(service.generate(note,{...summary,id:'B'},false,false),/다시 열어/);
   await assert.rejects(service.generate(note,summary,false,false),/모의 검증 실패/);

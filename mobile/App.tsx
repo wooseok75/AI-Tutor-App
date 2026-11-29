@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Alert, BackHandler, Keyboard, KeyboardAvoidingView, Platform, ScrollView, StyleSheet, Switch, Text, View } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
@@ -10,6 +10,7 @@ import { Notebook } from './src/notebook/Notebook';
 import { touch } from './src/notebook/store';
 import { useChat } from './src/features/useChat';
 import { sweepRecordings } from './src/features/voice/native';
+import { DemoSettings } from './src/features/DemoSettings';
 import { ParentSettings } from './src/features/parental/ParentSettings';
 import { devicePolicy } from './src/features/parental/devicePolicy';
 import { PinError, type Action, type PolicyView } from './src/features/parental/policy';
@@ -33,6 +34,26 @@ function TutorApp() {
   const chat = useChat();
   const [showHistory, setShowHistory] = useState(false);
   const [noteId,setNoteId]=useState<string|null>(null);
+  const webNavigation=useRef(false);
+  useEffect(()=>{
+    if(Platform.OS!=='web') return;
+    const pop=(event:PopStateEvent)=>{
+      webNavigation.current=true;
+      const state=event.state?.tutor;
+      setTab(state?.tab??'home');setShowHistory(!!state?.showHistory);setNoteId(state?.noteId??null);
+    };
+    window.addEventListener('popstate',pop);
+    return ()=>window.removeEventListener('popstate',pop);
+  },[]);
+  useEffect(()=>{
+    if(Platform.OS!=='web') return;
+    const current=window.history.state?.tutor;
+    const tutor={tab,showHistory,noteId};
+    if(webNavigation.current){webNavigation.current=false;return;}
+    if(current?.tab===tab && current.showHistory===showHistory && current.noteId===noteId) return;
+    if(!current) window.history.replaceState({tutor},'');
+    else window.history.pushState({tutor},'');
+  },[tab,showHistory,noteId]);
   function openNote(id:string) {
     chat.manageNote(()=>{touch(id);setNoteId(id);setShowHistory(false);setTab('book');});
   }
@@ -98,7 +119,8 @@ function TutorApp() {
         }}}/>}
       {!showHistory && tab === 'user' && <ScrollView contentContainerStyle={s.page} keyboardShouldPersistTaps="handled" automaticallyAdjustKeyboardInsets>
         <Text accessibilityRole="header" style={s.title}>{tabs[tab]}</Text>
-          <View style={s.card}><Text style={s.heading}>대화 설정</Text><View style={s.row}><Text style={s.label}>기기 내 모의 답변</Text><Switch accessibilityLabel="기기 내 모의 답변" disabled={chat.status !== 'idle'} value={chat.offline} onValueChange={chat.setOffline} /></View>{__DEV__ && <View style={s.row}><Text style={s.label}>다음 답변에서 오류 재현</Text><Switch disabled={!chat.offline} accessibilityLabel="다음 답변에서 오류 재현" value={chat.failNext} onValueChange={chat.setFailNext} /></View>}<Text style={s.body}>기기 내 모의 답변을 켜면 서버 연결 없이 연습할 수 있어요.</Text></View>
+          <DemoSettings offline={chat.offline} change={chat.setOffline} />
+          {Platform.OS!=='web' && <View style={s.card}><Text style={s.heading}>대화 설정</Text><View style={s.row}><Text style={s.label}>기기 내 모의 답변</Text><Switch accessibilityLabel="기기 내 모의 답변" disabled={chat.status !== 'idle'} value={chat.offline} onValueChange={chat.setOffline} /></View>{__DEV__ && <View style={s.row}><Text style={s.label}>다음 답변에서 오류 재현</Text><Switch disabled={!chat.offline} accessibilityLabel="다음 답변에서 오류 재현" value={chat.failNext} onValueChange={chat.setFailNext} /></View>}<Text style={s.body}>기기 내 모의 답변을 켜면 서버 연결 없이 연습할 수 있어요.</Text></View>}
         <TutorConsentSetting onRevoke={chat.stopTutorRequests} />
         {tab === 'user' && <ParentSettings policy={policy} failed={failed} reload={loadPolicy} submit={updatePolicy} />}
       </ScrollView>}

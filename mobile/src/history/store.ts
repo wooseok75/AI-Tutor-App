@@ -1,5 +1,5 @@
 import { openDatabaseSync, type SQLiteDatabase } from 'expo-sqlite';
-import { Directory, File, Paths } from 'expo-file-system';
+import { Directory, File, Paths, photoDisplayUri } from './photoFiles';
 import { sha256 } from '@noble/hashes/sha2.js';
 import { bytesToHex, utf8ToBytes } from '@noble/hashes/utils.js';
 import { schemaV1, schemaV2, schemaV3, orphanAttachments } from './schema';
@@ -68,6 +68,10 @@ export function photoPixels(photo: Photo) {
   return data;
 }
 export type Summary = { id:string; title:string; updated:number; solved:number; thumbnail:string|null; subject:string; unit:string; concepts:string; noteId:string|null; reviewConcept:string|null };
+function displayThumbnail(hash:string) {
+  const file=fileFor(hash);
+  return file.exists?photoDisplayUri(file.uri):null;
+}
 export function summaries() {
   return db().getAllSync<Summary>(`SELECT s.*, n.id noteId,
     (SELECT json_extract(data,'$.review[0]') FROM learning_analyses WHERE session=s.id AND json_extract(data,'$.review[0]') IS NOT NULL ORDER BY answer DESC LIMIT 1) reviewConcept,
@@ -75,7 +79,7 @@ export function summaries() {
     COALESCE((SELECT json_extract(data,'$.subject') FROM learning_analyses WHERE session=s.id AND json_extract(data,'$.subject')<>'' ORDER BY answer DESC LIMIT 1),'') subject,
     COALESCE((SELECT json_extract(data,'$.unit') FROM learning_analyses WHERE session=s.id AND json_extract(data,'$.unit')<>'' ORDER BY answer DESC LIMIT 1),'') unit,
     COALESCE((SELECT group_concat(json_extract(data,'$.core')||json_extract(data,'$.understood')||json_extract(data,'$.suspected')||json_extract(data,'$.review')) FROM learning_analyses WHERE session=s.id),'') concepts
-    FROM learning_sessions s LEFT JOIN wrong_notes n ON s.id=n.session ORDER BY s.updated DESC, s.id`).map(r => ({...r, thumbnail:r.thumbnail ? fileFor(r.thumbnail).uri : null}));
+    FROM learning_sessions s LEFT JOIN wrong_notes n ON s.id=n.session ORDER BY s.updated DESC, s.id`).map(r => ({...r, thumbnail:r.thumbnail ? displayThumbnail(r.thumbnail) : null}));
 }
 export function beginTurn(session:string, m:Message, mode:Mode, offline:boolean) {
   const d = db(), now = Date.now();
@@ -84,7 +88,7 @@ export function beginTurn(session:string, m:Message, mode:Mode, offline:boolean)
     d.withTransactionSync(() => {
       d.runSync('INSERT OR IGNORE INTO learning_sessions(id,title,started,updated) VALUES (?,?,?,?)',session,m.text.slice(0,48) || '사진 문제',now,now);
       const hash = m.photo ? savePhoto(d,m.photo) : null;
-      if (hash && m.photo) savedPhoto = {...m.photo, uri:fileFor(hash).uri};
+      if (hash && m.photo) savedPhoto = {...m.photo, uri:photoDisplayUri(fileFor(hash).uri)};
       d.runSync('INSERT INTO messages VALUES (?,?,?,?,?,?,?,?,?,?)',session,m.id,'user',m.text,now,mode,+offline,JSON.stringify(m.inputs),hash,'complete');
       d.runSync('INSERT INTO messages VALUES (?,?,?,?,?,?,?,?,?,?)',session,m.id+1,'tutor','',now,mode,+offline,'[]',null,'pending');
       d.runSync('UPDATE learning_sessions SET updated=? WHERE id=?',now,session);
@@ -128,7 +132,7 @@ export function restore(session:string) {
     const f = r.attachment ? fileFor(r.attachment) : null;
     const available = f?.exists && f.size === r.bytes;
     return {id:r.id,role:r.role,text:r.text,created:r.created,mode:r.mode,status:r.status,offline:!!r.offline,inputs:JSON.parse(r.inputList),
-      photo:available ? {uri:f.uri,width:r.width,height:r.height} : undefined, missingPhoto:!!f && !available};
+      photo:available ? {uri:photoDisplayUri(f.uri),width:r.width,height:r.height} : undefined, missingPhoto:!!f && !available};
   });
   const analyses:Record<number,LearningAnalysis> = {};
   for (const row of d.getAllSync<{answer:number;data:string}>('SELECT answer,data FROM learning_analyses WHERE session=?',session)) {
