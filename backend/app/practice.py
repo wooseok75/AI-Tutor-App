@@ -40,6 +40,8 @@ class Context(BaseModel):
 
 
 class Problem(BaseModel):
+    # 저장된 문제의 로컬 id는 채점 입력에서 무시하고 모델 출력 스키마에서는 제외한다.
+    model_config = {"json_schema_extra": {"additionalProperties": False}}
     title: str
     body: str
     kind: Literal["객관식", "단답형", "서술형"]
@@ -60,11 +62,13 @@ class Problem(BaseModel):
 
 
 class Pair(BaseModel):
+    model_config = {"extra": "forbid"}
     readable: bool
     problems: list[Problem]
 
 
 class Audit(BaseModel):
+    model_config = {"extra": "forbid"}
     sufficient_conditions: bool
     solution_matches: bool
     appropriate_prerequisites: bool
@@ -81,6 +85,7 @@ class GradeRequest(BaseModel):
 
 
 class Feedback(BaseModel):
+    model_config = {"extra": "forbid"}
     status: Literal["정답", "부분 정답", "오답", "판단 보류"]
     feedback: str
     error_type: str
@@ -157,7 +162,10 @@ async def structured(kind, schema, instruction, content):
     model = os.getenv("PRACTICE_MODEL") or (os.getenv("OPENAI_VISION_MODEL") if has_image else None) or os.environ["OPENAI_MODEL"]
     try:
         async with openai.AsyncOpenAI(timeout=40, max_retries=0) as client:
-            result = await client.responses.parse(model=model, text_format=schema, store=False,
+            # SDK 자동 파싱보다 먼저 종료 사유를 확인해 잘린 JSON을 형식 오류와 구분한다.
+            result = await client.responses.create(model=model, store=False,
+                text={"format":{"type":"json_schema","name":schema.__name__,"strict":True,
+                                "schema":schema.model_json_schema()}},
                 instructions=instruction+"\n"+TONE, input=content,
                 max_output_tokens=setting("PRACTICE_OUTPUT_TOKENS", 3200, 6000) if kind=="generate" else 450)
         if result.usage:
@@ -167,8 +175,8 @@ async def structured(kind, schema, instruction, content):
                 rates = ("0.75", "4.50")
             estimate = (i*float(rates[0])+o*float(rates[1]))/1e6 if all(rates) else None
             logging.getLogger("uvicorn.error").info("practice_%s model=%s input=%d output=%d estimated_usd=%s", kind, model, i, o, estimate)
-        if result.status == "completed" and result.output_parsed:
-            return result.output_parsed
+        if result.status == "completed":
+            return schema.model_validate_json(result.output_text)
         if getattr(getattr(result,"incomplete_details",None),"reason",None)=="max_output_tokens":
             raise HTTPException(502,"출력 한도에서 문제 데이터가 끊겼어요. 서버의 연습 출력 설정을 확인해 주세요.")
     except HTTPException:
