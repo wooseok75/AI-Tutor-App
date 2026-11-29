@@ -18,7 +18,7 @@ from .tutor import read_body
 router = APIRouter(prefix="/demo")
 enabled = os.getenv("WEB_PUBLIC_DEMO") == "1"
 ROUTES = {"/chat": 2, "/analysis": 1, "/practice/generate": 1, "/practice/grade": 1,
-          "/notebook/detail": 1, "/speech/transcriptions": 1}
+          "/notebook/detail": 1}
 unit_limit = int(os.getenv("WEB_SESSION_UNITS", "12"))
 budget_cents = int(os.getenv("WEB_BUDGET_CENTS", "100"))
 total_units = int(os.getenv("WEB_TOTAL_UNITS", "30"))
@@ -80,8 +80,6 @@ def validate_settings():
     for name in ("OPENAI_MODEL", "OPENAI_VISION_MODEL", "NOTEBOOK_MODEL", "PRACTICE_MODEL"):
         if os.getenv(name) and os.environ[name] != "gpt-5.4-mini":
             raise RuntimeError("Public demo permits only the budgeted model.")
-    if os.getenv("STT_PROVIDER") == "openai" and os.getenv("OPENAI_STT_MODEL", "gpt-transcribe") != "gpt-transcribe":
-        raise RuntimeError("Public demo permits only the budgeted transcription model.")
     with ledger():
         pass
 
@@ -125,6 +123,8 @@ class DemoGate:
 
     async def __call__(self, scope, receive, send):
         route = scope.get("path", "").rstrip("/")
+        if scope["type"] == "http" and route.startswith("/speech/"):
+            return await JSONResponse({"detail":"웹 체험에서는 음성 입력을 제공하지 않아요."},404)(scope,receive,send)
         if not (scope["type"] == "http" and scope["method"] == "POST" and route in ROUTES):
             return await self.app(scope, receive, send)
         if slots.locked():

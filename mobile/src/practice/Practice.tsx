@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { TutorAnswer } from '../components/TutorAnswer';
 import { color } from '../components/ui';
 import { useVoice } from '../features/voice/useVoice';
@@ -90,7 +90,7 @@ function Question({item,chat,mock,index,busy,firstSubmitted,run,move,tutor}:Ques
       disabled={!!result||blocked} style={[s.panel,c===value && s.selected]} onPress={()=>edit(c)}><View pointerEvents="none"><TutorAnswer text={c} streaming={false}/></View></Pressable>):
       <><TextInput accessibilityLabel="연습 답안" style={s.input} multiline editable={!result&&!busy} value={value}
         maxLength={3000} placeholder="답안 또는 풀이 과정을 입력하세요" onChangeText={edit}/>
-        {!result && <Action label={voice.stage==='recording'?`녹음 종료 · ${voice.seconds}/30초`:'음성으로 답안 입력'}
+        {Platform.OS!=='web' && !result && <Action label={voice.stage==='recording'?`녹음 종료 · ${voice.seconds}/30초`:'음성으로 답안 입력'}
           disabled={busy||(voice.stage!=='idle'&&voice.stage!=='recording')} onPress={voice.stage==='recording'?voice.stop:voice.start}/>}
         {voice.stage!=='idle' && <Action label="음성 입력 취소" onPress={voice.cancel}/>}
         {!!voice.notice && <Text>{voice.notice}</Text>}</>}

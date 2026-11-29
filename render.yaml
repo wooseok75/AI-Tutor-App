@@ -44,7 +44,7 @@ services:
         value: no-referrer
       - path: /*
         name: Permissions-Policy
-        value: "camera=(self), microphone=(self), geolocation=()"
+        value: "camera=(), microphone=(), geolocation=()"
       - path: /*
         name: X-Frame-Options
         value: DENY

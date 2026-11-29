@@ -55,3 +55,7 @@ export async function pickPhoto(camera: boolean): Promise<Photo | null> {
     }
   }
 }
+
+export async function readImageFile(_file: globalThis.File): Promise<Photo> {
+  throw Error('사진 선택기에서 이미지를 첨부해 주세요.');
+}

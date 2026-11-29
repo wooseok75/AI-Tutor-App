@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Alert, AppState, Platform } from 'react-native';
+import { Alert, AppState } from 'react-native';
 import { requestRecordingPermissionsAsync } from 'expo-audio';
 import { createCapture } from './native';
 import { voiceSession, type VoiceResult, type VoiceStage } from './session';
@@ -44,7 +44,7 @@ export function useVoice(offline: boolean, fail: boolean, consumeFailure: () => 
     return () => clearInterval(timer);
   }, [stage]);
   async function start() {
-    if (owner || (Platform.OS!=='web' && AppState.currentState !== 'active')) return;
+    if (owner || AppState.currentState !== 'active') return;
     let provider: VoiceResult['provider'] = 'device';
     let currentSignal: AbortSignal;
     const session = voiceSession({
@@ -54,7 +54,6 @@ export function useVoice(offline: boolean, fail: boolean, consumeFailure: () => 
         const selected = await confirmRecording(provider, signal);
         if (!selected || signal.aborted) return false;
         provider = selected;
-        if (Platform.OS==='web') return true;
         requestingPermission.current = true;
         try {
           const permission = await requestRecordingPermissionsAsync().catch(e => {

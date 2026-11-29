@@ -1,4 +1,4 @@
-import { fetch } from './transport';
+import { fetch } from 'expo/fetch';
 import { File } from 'expo-file-system';
 import { randomUUID } from 'expo-crypto';
 import type { VoiceResult } from '../features/voice/session';
@@ -40,11 +40,11 @@ export async function transcribe(uri: string, provider: VoiceResult['provider'],
     return { provider, text: '엑스가 영으로 갈 때의 극한을 어떻게 구하나요?' };
   }
   return withTimeout(signal, async bounded => {
-    let file: File | Blob;
-    try { file = uri.startsWith('blob:') ? await (await globalThis.fetch(uri)).blob() : new File(uri); }
+    let file: File;
+    try { file = new File(uri); }
     catch (e) { throw voiceFailure('파일 전송', 'transcribe/File', '임시 녹음 파일을 열지 못했어요.', e); }
     const response = await fetch(base() + '/transcriptions', { method: 'POST', signal: bounded, body: file,
-      headers: { 'Content-Type': file.type.split(';')[0] === 'audio/webm' ? 'audio/webm' : 'audio/mp4', 'X-Recording-ID': randomUUID(),
+      headers: { 'Content-Type': 'audio/mp4', 'X-Recording-ID': randomUUID(),
         'X-STT-Approved': provider === 'openai' ? 'yes' : 'no', 'X-STT-Mock': provider === 'mock' ? 'yes' : 'no',
         'X-Mock-Failure': fail ? 'yes' : 'no' } }).catch(e => {
           throw voiceFailure('파일 전송', 'transcribe/POST /speech/transcriptions', '녹음 파일을 전송하지 못했어요. 서버 연결을 확인해 주세요.', e);

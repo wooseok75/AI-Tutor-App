@@ -55,6 +55,7 @@ try {
   await text(/텍스트로 질문/);
   assert.equal(await evaluate('crossOriginIsolated'),true);
   const click=(label)=>evaluate('Array.from(document.querySelectorAll("[role=button],button")).find(el => el.textContent.includes('+JSON.stringify(label)+'))?.click()');
+  assert.equal(await evaluate("document.body.innerText.includes('음성으로 질문하기')"),false);
   await click('텍스트로 질문');
   await text(/수식 예시 입력/);
   await click('수식 예시 입력');
@@ -64,7 +65,52 @@ try {
   assert.equal(await evaluate('!!document.querySelector("iframe")?.contentDocument?.querySelector("math")'),true);
   await command('Page.reload');
   await text(/수식 예시/);
-  console.log('홈, 모의 수식 질문, MathML, 새로고침 후 학습 기록 확인');
+  await click('텍스트로 질문');
+  await text(/파일을 끌어 놓거나/);
+  await wait(150);
+  const makeFile = `(width,color)=>{
+    const canvas=document.createElement('canvas');
+    canvas.width=width;canvas.height=20;
+    const ctx=canvas.getContext('2d');ctx.fillStyle=color;ctx.fillRect(0,0,width,20);
+    const bytes=Uint8Array.from(atob(canvas.toDataURL('image/png').split(',')[1]),c=>c.charCodeAt(0));
+    const data=new DataTransfer();
+    data.items.add(new File([bytes],'problem.png',{type:'image/png'}));
+    return data;
+  }`;
+  async function imageWidth(width) {
+    for(let i=0;i<40;i++){
+      if(await evaluate(`document.querySelector('[aria-label="첨부 이미지 미리보기"] img')?.naturalWidth===${width}`)) return;
+      await wait(100);
+    }
+    assert.fail(JSON.stringify({width,errors,body:await evaluate('document.body.innerText'),
+      images:await evaluate('Array.from(document.images).map(i=>[i.naturalWidth,i.width])')}));
+  }
+  await evaluate(`window.dispatchEvent(new DragEvent('drop',{cancelable:true,dataTransfer:(${makeFile})(31,'red')}))`);
+  await imageWidth(31);
+  await evaluate(`window.dispatchEvent(new ClipboardEvent('paste',{cancelable:true,clipboardData:(${makeFile})(47,'blue')}))`);
+  await imageWidth(47);
+  await evaluate(`document.querySelector('[aria-label="첨부 이미지 미리보기"]').click()`);
+  await text(/닫기/);
+  assert.equal(await evaluate("document.body.innerText.includes('90° 회전') || document.body.innerText.includes('자르기 적용')"),false);
+  await click('닫기');
+  await evaluate(`document.querySelector('[aria-label="첨부 삭제"]').click()`);
+  assert.equal(await evaluate(`!!document.querySelector('[aria-label="첨부 이미지 미리보기"]')`),false);
+  await evaluate(`(()=>{
+    const native=HTMLInputElement.prototype.click;
+    HTMLInputElement.prototype.click=function(){
+      if(this.type!=='file')return native.call(this);
+      if(this.hasAttribute('capture'))throw Error('카메라 속성이 설정됐어요.');
+      this.files=(${makeFile})(62,'green').files;
+      this.dispatchEvent(new Event('change'));
+    };
+    document.querySelector('[aria-label="문제 사진 첨부"]').click();
+    HTMLInputElement.prototype.click=native;
+  })()`);
+  await imageWidth(62);
+  await evaluate(`document.querySelector('[aria-label="질문 전송"]').click()`);
+  await text(/오답노트에 저장/);
+  assert.equal(await evaluate(`!!document.querySelector('[aria-label="음성 질문 녹음"]')`),false);
+  console.log('수식·기록 복원, 파일 선택·드롭·붙여넣기·미리보기·교체·삭제·모의 이미지 전송 확인');
 }finally{
   socket?.close();
   browser.kill();

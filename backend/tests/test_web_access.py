@@ -28,6 +28,10 @@ class PublicDemoTests(unittest.IsolatedAsyncioTestCase):
             async def fake_chat(request: Request):
                 return {"solution": request.state.demo_solution_allowed}
 
+            @app.post("/speech/transcriptions")
+            async def fake_speech():
+                self.fail("공개 웹 체험에서 음성 경로를 호출할 수 없어요.")
+
             @app.post("/analysis")
             async def fake_analysis():
                 return {"ok": True}
@@ -40,6 +44,7 @@ class PublicDemoTests(unittest.IsolatedAsyncioTestCase):
                 headers = {"Authorization":"Bearer "+session.json()["token"], "X-Demo-Request":str(uuid4())}
                 self.assertEqual((await http.post("/chat",headers=headers)).json(), {"solution":False})
                 self.assertEqual((await http.post("/chat",headers=headers)).status_code,409)
+                self.assertEqual((await http.post("/speech/transcriptions",headers=headers)).status_code,404)
                 self.assertEqual((await http.get("/demo/usage",headers=headers)).json()["remaining"],web_access.unit_limit-2)
                 headers["X-Demo-Request"] = str(uuid4())
                 self.assertEqual((await http.post("/analysis",headers=headers)).status_code,200)

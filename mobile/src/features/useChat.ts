@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Alert, Keyboard, Platform } from 'react-native';
 import { type Message, type Mode, permittedMode, replyTo } from './mockTutor';
-import { pickPhoto } from './photos';
+import { pickPhoto, readImageFile } from './photos';
 import type { Photo } from './photoPolicy';
 import { fetchAnalysis, streamChat, type Question, type Turn } from '../services/chat';
 import { randomUUID } from 'expo-crypto';
@@ -34,7 +34,7 @@ export function useChat() {
     if(photoCandidate) setOriginalPhoto(photoCandidate);
     setPhoto(edited);setPhotoCandidate(null);
   }
-  function clearPhoto(){setPhoto(null);setPhotoCandidate(null);setOriginalPhoto(null);}
+  function clearPhoto(){pickerId.current++;setPhoto(null);setPhotoCandidate(null);setOriginalPhoto(null);}
   const [picking, setPicking] = useState(false);
   const [phase, setPhase] = useState('');
   const pickerId = useRef(0);
@@ -131,23 +131,28 @@ export function useChat() {
     };
   }, []);
 
-  async function selectPhoto(camera: boolean) {
+  async function loadPhoto(load: () => Promise<Photo | null>) {
     if (selecting.current) return;
     selecting.current = true;
     const id = ++pickerId.current;
     setPicking(true);
     try {
-      const next = await pickPhoto(camera);
-      if (next && id === pickerId.current) setPhotoCandidate(next);
+      const next = await load();
+      if (!next || id !== pickerId.current) return;
+      if (Platform?.OS === 'web') {
+        setPhoto(next);
+        selectPhotoId(null);
+      } else setPhotoCandidate(next);
     } catch (e) {
       if (id === pickerId.current) Alert.alert('사진을 가져올 수 없어요', e instanceof Error && /[가-힣]/.test(e.message) ? e.message : '다른 사진을 선택하거나 다시 촬영해 주세요.');
     } finally { selecting.current = false; setPicking(false); }
   }
   function choosePhoto() {
     Keyboard.dismiss();
+    if (Platform?.OS === 'web') { void loadPhoto(() => pickPhoto(false)); return; }
     Alert.alert('문제 사진 첨부', '사진을 가져올 방법을 선택하세요.', [
-      { text: '취소', style: 'cancel' }, { text: '갤러리', onPress: () => void selectPhoto(false) },
-      { text: '카메라', onPress: () => void selectPhoto(true) },
+      { text: '취소', style: 'cancel' }, { text: '갤러리', onPress: () => void loadPhoto(() => pickPhoto(false)) },
+      { text: '카메라', onPress: () => void loadPhoto(() => pickPhoto(true)) },
     ]);
   }
 
@@ -342,7 +347,7 @@ export function useChat() {
     rename:(id:string,title:string)=>manage(()=>records.rename(id,title)), markSolved:(id:string,yes:boolean)=>manage(()=>records.markSolved(id,yes)),
     remove:(id?:string)=>manage(()=>{if (!id || id===session.current) reset(); records.removeSessions(id);}),
     stopTutorRequests: () => { if (active.current && !pending.current?.offline) cancel(); for (const job of jobs.current) job.abort(); },
-    messages, analyses, draft, setDraft, addTranscript, mode, setMode, canSolve, allowSolution, photo, setPhoto, choosePhoto, picking, phase, status, error, offline, setOffline,
+    messages, analyses, draft, setDraft, addTranscript, mode, setMode, canSolve, allowSolution, photo, setPhoto, choosePhoto, attachImage: (file: File) => void loadPhoto(() => readImageFile(file)), picking, phase, status, error, offline, setOffline,
     photoCandidate,originalPhoto,confirmPhoto,clearPhoto,cancelPhotoEdit:()=>setPhotoCandidate(null),
     send, regenerate, retry: respond, reset, cancel, failNext, setFailNext };
 }

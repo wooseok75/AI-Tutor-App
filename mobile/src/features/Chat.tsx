@@ -1,14 +1,17 @@
 import { type ComponentRef, useRef, useState } from 'react';
-import { ActivityIndicator, Alert, Keyboard, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { ActivityIndicator, Alert, Keyboard, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { color, Icon, IconButton } from '../components/ui';
 import { TutorAnswer } from '../components/TutorAnswer';
 import { previewQuestion } from './renderSample';
 import { type ChatState } from './useChat';
 
 import { PhotoPreview } from '../components/PhotoPreview';
+import { useImageTransfer } from './useImageTransfer';
 import { useVoice } from './voice/useVoice';
 
 export function Chat({ chat, voiceEntry, history, openNote }: { chat: ChatState; voiceEntry: boolean; history():void; openNote(id:string):void }) {
+  const web = Platform.OS==='web';
+  useImageTransfer(chat.status==='idle' && !chat.picking, chat.attachImage);
   const voice = useVoice(chat.offline, chat.failNext, () => chat.setFailNext(false), chat.addTranscript);
   const voiceBusy = voice.stage !== 'idle';
   const list = useRef<ComponentRef<typeof ScrollView>>(null);
@@ -60,19 +63,20 @@ export function Chat({ chat, voiceEntry, history, openNote }: { chat: ChatState;
     </ScrollView>
     <View style={s.composer}>
       {!chat.photo && chat.selectedPhotoId!==null && <Pressable accessibilityRole="button" onPress={()=>chat.selectPhotoId(null)}><Text style={s.selectedText}>이전 문제 사진 첨부됨 · 해제</Text></Pressable>}
-      {voiceBusy ? <View style={s.inline}>
+      {web && <Text style={s.caption}>파일을 끌어 놓거나 캡처한 이미지를 붙여넣을 수 있어요.</Text>}
+      {!web && (voiceBusy ? <View style={s.inline}>
         {voice.stage !== 'recording' && <ActivityIndicator color={color.blue} />}
         <Text accessibilityLiveRegion="polite" style={s.caption}>{voice.stage === 'recording' ? `녹음 중 · ${voice.seconds} / 30초` : voice.stage === 'preparing' ? '녹음 준비 중…' : '글자로 변환 중…'}</Text>
         <Pressable accessibilityRole="button" onPress={voice.cancel} style={s.choice}><Text style={s.selectedText}>취소</Text></Pressable>
-      </View> : (voice.notice || voiceEntry) ? <Text accessibilityLiveRegion="polite" style={s.caption}>{voice.notice || '마이크를 눌러 질문을 녹음하세요.'}</Text> : null}
+      </View> : (voice.notice || voiceEntry) ? <Text accessibilityLiveRegion="polite" style={s.caption}>{voice.notice || '마이크를 눌러 질문을 녹음하세요.'}</Text> : null)}
       {chat.draft.length > 3900 && <Text style={s.caption}>전송하려면 질문을 3,900자 이내로 줄여 주세요.</Text>}
       {chat.picking && <Text style={s.caption}>사진 준비 중…</Text>}
-      {chat.photoCandidate && <PhotoPreview photo={chat.photoCandidate} initialEdit onEdit={chat.confirmPhoto} onCancel={chat.cancelPhotoEdit}/>}
-      {chat.photo && <View style={s.inline}><View style={s.flex}><PhotoPreview photo={chat.photo} original={chat.originalPhoto??chat.photo} onEdit={chat.confirmPhoto} /></View><IconButton name="image" label="사진 다시 선택" onPress={chat.choosePhoto} /><IconButton name="close" label="첨부 삭제" onPress={chat.clearPhoto} /></View>}
+      {!web && chat.photoCandidate && <PhotoPreview photo={chat.photoCandidate} initialEdit onEdit={chat.confirmPhoto} onCancel={chat.cancelPhotoEdit}/>}
+      {chat.photo && <View style={s.inline}><View style={s.flex}>{web ? <PhotoPreview photo={chat.photo} /> : <PhotoPreview photo={chat.photo} original={chat.originalPhoto??chat.photo} onEdit={chat.confirmPhoto} />}</View><IconButton name="image" label="사진 다시 선택" disabled={chat.picking} onPress={chat.choosePhoto} /><IconButton name="close" label="첨부 삭제" onPress={chat.clearPhoto} /></View>}
       <View style={s.inputRow}><IconButton name="image" label="문제 사진 첨부" disabled={chat.picking || voiceBusy} onPress={chat.choosePhoto} />
-        <IconButton name={voice.stage === 'recording' ? 'stop' : 'mic'} primary={voice.stage === 'recording'}
+        {!web && <IconButton name={voice.stage === 'recording' ? 'stop' : 'mic'} primary={voice.stage === 'recording'}
           label={voice.stage === 'recording' ? '녹음 종료' : '음성 질문 녹음'} disabled={(voiceBusy && voice.stage !== 'recording') || status !== 'idle' || chat.picking}
-          onPress={voice.stage === 'recording' ? voice.stop : voice.start} />
+          onPress={voice.stage === 'recording' ? voice.stop : voice.start} />}
         <TextInput accessibilityLabel="질문 입력" placeholder="질문을 입력하세요" placeholderTextColor={color.muted}
           maxLength={3900} value={chat.draft} onChangeText={chat.setDraft} multiline textAlignVertical="top"
           onContentSizeChange={({ nativeEvent }) => setInputHeight(Math.ceil(nativeEvent.contentSize.height))}

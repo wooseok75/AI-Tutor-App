@@ -25,16 +25,15 @@ TERMS = ["이차방정식", "인수분해", "미분과 적분", "연쇄법칙", 
          "등차수열과 등비수열", "엑스 제곱", "삼분의 일", "엑스가 영으로 갈 때의 극한"]
 
 
-def normalize(raw: bytes, content_type="audio/mp4"):
+def normalize(raw: bytes):
     """컨테이너 길이 대신 디코딩한 샘플 수로 검사하고 메타데이터 없는 WAV를 만든다."""
-    webm = content_type == "audio/webm"
-    if (webm and not raw.startswith(bytes.fromhex("1a45dfa3"))) or (not webm and raw[4:8] != b"ftyp"):
+    if raw[4:8] != b"ftyp":
         raise HTTPException(422, "AAC 형식의 M4A 녹음이 필요해요.")
     seconds = Fraction(0)
     output = BytesIO()
     try:
-        with av.open(BytesIO(raw), format="webm" if webm else "mov", options={"enable_drefs": "0", "use_absolute_path": "0"}) as source:
-            if len(source.streams) != 1 or source.streams[0].type != "audio" or source.streams[0].codec_context.name != ("opus" if webm else "aac"):
+        with av.open(BytesIO(raw), format="mov", options={"enable_drefs": "0", "use_absolute_path": "0"}) as source:
+            if len(source.streams) != 1 or source.streams[0].type != "audio" or source.streams[0].codec_context.name != "aac":
                 raise ValueError()
             convert = av.AudioResampler(format="s16", layout="mono", rate=16000)
             with wave.open(output, "wb") as wav:
@@ -76,8 +75,7 @@ async def transcribe(request: Request):
         raise HTTPException(428, "유료 음성 전송 동의가 필요해요.")
     if provider == "openai" and not os.getenv("OPENAI_API_KEY"):
         raise HTTPException(503, "음성인식 서버 설정을 확인해 주세요.")
-    content_type = request.headers.get("content-type")
-    if content_type not in ("audio/mp4", "audio/webm"):
+    if request.headers.get("content-type") != "audio/mp4":
         raise HTTPException(415, "M4A 녹음을 선택해 주세요.")
     try:
         key = UUID(request.headers.get("x-recording-id", ""))
@@ -95,7 +93,7 @@ async def transcribe(request: Request):
     model = os.getenv("OPENAI_STT_MODEL") or "gpt-transcribe"
     duration, status = 0.0, "error"
     try:
-        audio, duration = await asyncio.to_thread(normalize, await read_body(request, MAX_BYTES), content_type)
+        audio, duration = await asyncio.to_thread(normalize, await read_body(request, MAX_BYTES))
         if provider == "mock":
             if request.headers.get("x-mock-failure") == "yes":
                 raise HTTPException(503, "모의 전사 오류예요. 다시 녹음해 주세요.")

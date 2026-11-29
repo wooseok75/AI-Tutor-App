@@ -8,7 +8,7 @@
 |---|---|
 | 1. 호환성 | Expo SDK 58에 맞춰 React DOM 19.3.0과 React Native Web ~0.21.4를 설치했다. SecureStore와 FileSystem은 기존 네이티브 구현을 유지하고 웹 어댑터를 둔다. |
 | 2. 기본 웹 | 기존 홈·채팅·기록·오답노트·연습 화면을 재사용한다. 뒤로가기는 History API, 모바일 키보드는 VisualViewport로 연결한다. |
-| 3. 입력과 수식 | 파일 입력과 모바일 카메라 힌트, Canvas JPEG 편집, MediaRecorder AAC MP4·Opus WebM, 격리 iframe의 MathML을 구현했다. 카메라 선택 UI와 HEIC 디코딩은 브라우저에 따라 다르다. HEIC를 못 열면 JPEG나 PNG를 선택한다. |
+| 3. 입력과 수식 | 스마트폰 갤러리와 PC 파일 선택, 드롭, 클립보드 이미지 붙여넣기, 미리보기·교체·삭제를 지원한다. Canvas는 서버 호환 JPEG 변환·크기 제한과 이미지 메타데이터 제거에만 사용한다. HEIC를 못 열면 JPEG나 PNG를 선택한다. 카메라·마이크 권한, 이미지 편집과 음성 입력은 웹 범위에서 제외하고 Android·iOS 앱에서 제공한다. |
 | 4. 저장소 | Expo SQLite WASM과 IndexedDB 기반 브라우저 저장소. 기존 학습 SQL과 사진 참조를 재사용한다. 웹 PIN은 기존 scrypt 검증 로직을 사용한다. PIN 해시가 있는 브라우저 설정은 로컬 편의 기능이며 사용자가 브라우저를 관리할 수 있다. 별도의 서버 PIN 승인이 있을 때만 공개 서버가 풀이 요청을 받아들인다. |
 | 5. 접근과 한도 | 무료 체험은 앱 내 모의가 기본이다. 유료 체험은 코드로 발급한 임시 인증 토큰을 메모리에만 둔다. 서버는 세션별 단위, 전체 단위, 비용 예약액, 한 코드 발급 횟수와 로그인 시도 한도를 SQLite의 원자적 트랜잭션으로 강제한다. 동일 요청 ID를 거부하고 한 인스턴스에서 동시에 두 요청까지 처리한다. |
 | 6–7. 배포 준비 | render.yaml에 정적 프런트와 FastAPI, PORT, 상태 검사, 격리 헤더를 포함했다. 공개 배포는 승인 대기다. |
@@ -33,31 +33,31 @@ npx.cmd expo export --platform web
 node serve-web.mjs
 ```
 
-`http://127.0.0.1:8090`에서 무료 모의 체험을 연다. 별도 터미널의 `mobile` 폴더에서 `node tests/web-smoke.mjs "<Chrome 또는 Edge 실행 파일 경로>"`로 모의 질문, MathML, 새로고침 후 기록을 검사한다. 표준 모바일·서버 회귀 명령은 [README](../README.md)를 따른다. 개발용 API 통신 테스트에서는 `EXPO_PUBLIC_API_BASE_URL`을 FastAPI 주소로 설정해 다시 빌드하고 `WEB_ALLOWED_ORIGINS=http://127.0.0.1:8090`으로 제한한다.
+`http://127.0.0.1:8090`에서 무료 모의 체험을 연다. 별도 터미널의 `mobile` 폴더에서 `node tests/web-smoke.mjs "<Chrome 또는 Edge 실행 파일 경로>"`로 모의 질문, MathML, 새로고침 후 기록과 합성 이미지 파일 선택·드롭·붙여넣기·교체·삭제를 검사한다. 표준 모바일·서버 회귀 명령은 [README](../README.md)를 따른다. 개발용 API 통신 테스트에서는 `EXPO_PUBLIC_API_BASE_URL`을 FastAPI 주소로 설정해 다시 빌드하고 `WEB_ALLOWED_ORIGINS=http://127.0.0.1:8090`으로 제한한다.
 
 ## Render 적용 순서
 
 1. 승인 후 feature/web-support를 원격에 게시하고 Render에서 해당 브랜치를 사용한다. 두 서비스의 이름과 계획을 확인한 뒤 Blueprint를 적용한다. 기본 설정은 무료 서버와 모의 제공자다. 배포 브랜치와 자동 배포 비활성 설정을 확인한다.
 2. API 주소를 정적 사이트의 `EXPO_PUBLIC_API_BASE_URL`에 설정하고, 사이트의 정확한 HTTPS 출처를 API의 `WEB_ALLOWED_ORIGINS`에 넣는다. 프런트의 주소는 빌드에 포함되므로 주소 변경 후 다시 배포한다. 코드·API 키·서버 PIN은 이 변수에 넣지 않는다.
 3. 폰에서 HTTPS 사이트, API의 `/health` 및 `/chat/config`를 확인한다. 사이트 응답의 COOP/COEP, WASM과 작업자 로드, 새로고침, 데이터 분리를 확인한다. 무료 서버는 유휴 시 절전하며 첫 요청이 늦을 수 있다. 무료 서버의 디스크는 재배포 후 보존되지 않는다.
-4. 유료 체험을 열기로 별도 승인하면 단일 서버 인스턴스에 지속 디스크를 연결한다. `WEB_LEDGER_PATH`는 그 디스크 아래 절대 경로다. API 키와 모델은 API 서비스에만 입력하고, 시작 전 `WEB_PUBLIC_DEMO=1`을 확인한다. 유료 시작 설정은 프로젝트 시작 시점에 검증한다. 모델은 텍스트·이미지 `gpt-5.4-mini` 및 선택적 `gpt-transcribe`에 한정한다.
+4. 유료 체험을 열기로 별도 승인하면 단일 서버 인스턴스에 지속 디스크를 연결한다. `WEB_LEDGER_PATH`는 그 디스크 아래 절대 경로다. API 키와 모델은 API 서비스에만 입력하고, 시작 전 `WEB_PUBLIC_DEMO=1`을 확인한다. 유료 시작 설정은 프로젝트 시작 시점에 검증한다. 모델은 텍스트·이미지 `gpt-5.4-mini`에 한정한다.
 
 [Expo SQLite 웹 설정](https://docs.expo.dev/versions/v58.0.0/sdk/sqlite/) · [Render 무료 서비스](https://render.com/docs/free) · [Render 영구 디스크](https://render.com/docs/disks) · [Render Blueprint](https://render.com/docs/blueprint-spec)
 
 ## 발표 체험 설정과 중단
 
 - 충분히 긴 무작위 체험 코드를 발표 담당자가 비공개로 공유한다. 서버의 `WEB_DEMO_CODE_SHA256`에는 코드의 SHA-256 16진수 해시만 설정한다. `WEB_DEMO_EXPIRES`는 Unix 초 단위 만료 시각이다. 세션은 발급 후 최대 한 시간 또는 코드 만료까지 유지된다. 재시작 후에도 같은 원장의 사용량은 유지된다.
-- `WEB_SESSION_UNITS`는 세션당, `WEB_TOTAL_UNITS`는 전체 호출 단위다. 답변과 검토를 포함한 채팅은 보수적으로 2단위, 분석·전사·상세 분석·생성·채점은 각 1단위를 예약한다. `WEB_BUDGET_CENTS`는 누적 예약 상한이고 기본값은 100센트다. 단위당 35센트를 예약하며 실제 청구액이나 환불 계산과는 다르다. 가격이나 모델이 달라지면 예약 상한을 다시 검토한다. 여러 인스턴스를 운영하려면 공유 원장과 공유 동시 요청 제한으로 바꾼다.
+- `WEB_SESSION_UNITS`는 세션당, `WEB_TOTAL_UNITS`는 전체 호출 단위다. 답변과 검토를 포함한 채팅은 보수적으로 2단위, 분석·상세 분석·생성·채점은 각 1단위를 예약한다. `WEB_BUDGET_CENTS`는 누적 예약 상한이고 기본값은 100센트다. 단위당 35센트를 예약하며 실제 청구액이나 환불 계산과는 다르다. 가격이나 모델이 달라지면 예약 상한을 다시 검토한다. 여러 인스턴스를 운영하려면 공유 원장과 공유 동시 요청 제한으로 바꾼다.
 - 실제 풀이를 허용할 때만 `WEB_SOLUTION_PIN_SCRYPT`를 설정한다. 값은 16바이트 이상 무작위 salt의 hex와 scrypt 해시 hex를 콜론으로 연결한다. scrypt 설정은 N=16384, r=8, p=1, 출력 64바이트다. PIN을 앱 번들·저장소·로그에 기록하지 않는다. 출제와 채점은 발표 체험 승인 범위이며, 브라우저에서 응답을 볼 수 있으므로 로컬 학부모 잠금은 연습 정답 보호 수단이 아니다.
 - 발표 QR에는 사이트 HTTPS 주소만 넣고 체험 코드는 분리한다. 무상 시연은 마이페이지에서 실제 체험을 시작하지 않고 기본 모의로 진행한다. 체험을 중단하려면 서버의 `TUTOR_PROVIDER=mock`, `STT_PROVIDER=mock`으로 바꾸고 다시 배포한다. 기존 세션을 일괄 폐기하려면 `WEB_DEMO_EPOCH` 또는 코드 해시를 변경한다. 원장의 누적 사용량은 그대로 남는다.
 - 정적 사이트와 무료 모의 서버는 Render 무료 할당량에서 시작할 수 있다. 지속 디스크를 쓰는 유료 서버는 별도 요금 확인과 승인이 필요하다. 실제 AI 비용은 호출 내용과 모델 토큰에 따라 달라진다. 발표 예산은 서버의 예약 상한과 운영 계정의 별도 지출 통제를 함께 검토한다.
 
 ## 검사 기록
 
-- Chrome과 Edge에서 정적 웹 홈, 모의 수식 질문, MathML, 새로고침 후 질문 기록 복원을 확인했다.
+- Chrome과 Edge에서 정적 웹 홈, 모의 수식 질문, MathML, 새로고침 후 질문 기록 복원, 합성 이미지의 세 가지 첨부 경로와 모의 전송을 확인했다.
 - TypeScript 검사, 모바일 자동 테스트 36개, 백엔드 자동 테스트 28개, Android·iOS JS 번들 생성이 통과했다. 인증 테스트는 합성 접속 코드와 임시 원장, 모의 엔드포인트를 사용했다.
-- 내보낸 웹 JS·HTML·JSON 4개에서 로컬 환경 파일의 실제 키 값과 일반 API 키 패턴의 일치는 0건이었다. 공개 Render 빌드와 카메라·마이크의 실제 기기 검증은 별도다.
+- 내보낸 웹 JS·HTML·JSON 4개에서 로컬 환경 파일의 실제 키 값과 일반 API 키 패턴의 일치는 0건이었다. 웹 번들에서 녹음·마이크 API의 일치도 0건이었다. 공개 Render 빌드와 스마트폰 갤러리의 실제 기기 검증은 별도다.
 
 ## 비용 예시
 
-Render Starter 컴퓨팅이 월 US$7, 디스크는 월 US$0.25/GB로 안내된다. 무료 모의 시연에서는 지속 디스크와 OpenAI 호출을 사용하지 않는다. GPT‑5.4 mini에서 입력 2,000개·출력 200개 토큰이 드는 호출을 두 번 하면 약 US$0.0048이다. 사진·후속 대화·추가 분석·전사 비용은 사용량에 따라 달라진다. [Render 가격](https://render.com/pricing) · [OpenAI 모델 가격](https://developers.openai.com/api/docs/models/gpt-5.4-mini)
+Render Starter 컴퓨팅이 월 US$7, 디스크는 월 US$0.25/GB로 안내된다. 무료 모의 시연에서는 지속 디스크와 OpenAI 호출을 사용하지 않는다. GPT‑5.4 mini에서 입력 2,000개·출력 200개 토큰이 드는 호출을 두 번 하면 약 US$0.0048이다. 사진·후속 대화·추가 분석 비용은 사용량에 따라 달라진다. [Render 가격](https://render.com/pricing) · [OpenAI 모델 가격](https://developers.openai.com/api/docs/models/gpt-5.4-mini)

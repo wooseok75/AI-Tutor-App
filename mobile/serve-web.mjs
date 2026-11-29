@@ -9,6 +9,7 @@ const server=createServer((req,res)=>{
   res.setHeader('Cross-Origin-Opener-Policy','same-origin');
   res.setHeader('Cross-Origin-Embedder-Policy','require-corp');
   res.setHeader('X-Content-Type-Options','nosniff');
+  res.setHeader('Permissions-Policy','camera=(), microphone=(), geolocation=()');
   try{
     const path=decodeURIComponent(new URL(req.url,'http://localhost').pathname);
     const file=resolve(root,'.'+(path==='/'?'/index.html':path));
