@@ -1,4 +1,6 @@
 import os
+import subprocess
+import sys
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from time import time
@@ -50,5 +52,27 @@ class PublicDemoTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual((await http.post("/analysis",headers=headers)).status_code,200)
                 headers["X-Demo-Request"] = str(uuid4())
                 self.assertEqual((await http.post("/analysis",headers=headers)).status_code,429)
+                restart = """
+import sys
+from uuid import uuid4
+from fastapi import HTTPException, Request
+from app.web_access import DemoGate, active_session, ledger
+token = sys.stdin.readline().strip()
+headers = [(b"authorization", token.encode()), (b"x-demo-request", str(uuid4()).encode())]
+request = Request({"type": "http", "headers": headers})
+with ledger() as db:
+    _, (used, _) = active_session(db, request)
+    assert used == 3
+try:
+    DemoGate.reserve(request, 1)
+except HTTPException as exc:
+    assert exc.status_code == 429
+else:
+    raise AssertionError("budget was reset")
+"""
+                subprocess.run([sys.executable, "-c", restart], input=headers["Authorization"],
+                               text=True, check=True, timeout=15,
+                               env={**os.environ, "WEB_BUDGET_CENTS":"105", "WEB_SESSION_UNITS":"12",
+                                    "WEB_TOTAL_UNITS":"30"})
                 with patch.dict(os.environ,WEB_DEMO_EPOCH="revoked"):
                     self.assertEqual((await http.get("/demo/usage",headers=headers)).status_code,401)

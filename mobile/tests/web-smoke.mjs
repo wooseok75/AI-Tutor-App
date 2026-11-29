@@ -54,7 +54,7 @@ try {
   await command('Page.navigate',{url:origin});
   await text(/텍스트로 질문/);
   assert.equal(await evaluate('crossOriginIsolated'),true);
-  const click=(label)=>evaluate('Array.from(document.querySelectorAll("[role=button],button")).find(el => el.textContent.includes('+JSON.stringify(label)+'))?.click()');
+  const click=(label)=>evaluate('Array.from(document.querySelectorAll("[role=button],[role=tab],button")).find(el => el.textContent.includes('+JSON.stringify(label)+'))?.click()');
   assert.equal(await evaluate("document.body.innerText.includes('음성으로 질문하기')"),false);
   await click('텍스트로 질문');
   await text(/수식 예시 입력/);
@@ -110,6 +110,33 @@ try {
   await evaluate(`document.querySelector('[aria-label="질문 전송"]').click()`);
   await text(/오답노트에 저장/);
   assert.equal(await evaluate(`!!document.querySelector('[aria-label="음성 질문 녹음"]')`),false);
+  await text(/답변 다시 생성/);
+  await click('오답노트에 저장');
+  await text(/오답노트에 저장됨/);
+  await command('Page.reload');
+  await text(/사진 문제/);
+  await click('사진 문제');
+  await text(/오답노트에 저장됨/);
+  await imageWidth(62);
+  await click('마이페이지');
+  await text(/이 발표 사이트는 무료 모의 체험/);
+  assert.equal(await evaluate("document.body.innerText.includes('실제 AI 체험 시작')"),false);
+  await click('학부모 설정');
+  await click('PIN 등록');
+  for(const label of ['새 PIN','새 PIN 확인']){
+    const result=await evaluate('(()=>{const el=Array.from(document.querySelectorAll("input")).find(input=>input.getAttribute("aria-label")==='+JSON.stringify(label)+');el?.focus();return !!el;})()');
+    assert.equal(result,true);
+    await command('Input.insertText',{text:'482639'});
+  }
+  await click('PIN 등록');
+  await text(/설정을 저장했어요/);
+  await command('Page.reload');
+  await text(/텍스트로 질문/);
+  await click('마이페이지');
+  await click('학부모 설정');
+  await text(/PIN 변경/);
+  assert.equal(await evaluate("localStorage.getItem('ai-tutor.parental.v1').includes('482639')"),false);
+  console.log('사진과 오답노트 복원, 무료 모의 전용 설정 확인');
   console.log('수식·기록 복원, 파일 선택·드롭·붙여넣기·미리보기·교체·삭제·모의 이미지 전송 확인');
 }finally{
   socket?.close();
