@@ -51,6 +51,10 @@ try {
     assert.fail(JSON.stringify({pattern:String(pattern),body:await evaluate('document.body?.innerText'),errors}));
   }
   await command('Runtime.enable');await command('Log.enable');
+  if (process.env.TUTOR_MOBILE_VIEW==='1') {
+    await command('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:2,mobile:true});
+    await command('Emulation.setTouchEmulationEnabled',{enabled:true});
+  }
   await command('Page.navigate',{url:origin});
   await text(/텍스트로 질문/);
   assert.equal(await evaluate('crossOriginIsolated'),true);
@@ -58,11 +62,31 @@ try {
   assert.equal(await evaluate("document.body.innerText.includes('음성으로 질문하기')"),false);
   await click('텍스트로 질문');
   await text(/수식 예시 입력/);
+  const input = '[aria-label="질문 입력"]';
+  const focus = () => evaluate('document.querySelector('+JSON.stringify(input)+').focus()');
+  const enter = async (modifiers=0) => {
+    await command('Input.dispatchKeyEvent',{type:'keyDown',key:'Enter',code:'Enter',windowsVirtualKeyCode:13,text:'\r',modifiers});
+    await command('Input.dispatchKeyEvent',{type:'keyUp',key:'Enter',code:'Enter',windowsVirtualKeyCode:13,modifiers});
+  };
+  await focus();
+  await enter();
+  assert.equal(await evaluate("document.body.innerText.includes('오답노트에 저장')"),false);
   await click('수식 예시 입력');
-  await evaluate('document.querySelector("[aria-label=\\\"질문 전송\\\"]").click()');
+  await focus();
+  await enter(8);
+  assert.equal(await evaluate('document.querySelector('+JSON.stringify(input)+').value.endsWith("\\n")'),true);
+  for (const event of [{isComposing:true},{keyCode:229}]) {
+    assert.equal(await evaluate('document.querySelector('+JSON.stringify(input)+').dispatchEvent(new KeyboardEvent("keydown",'+
+      JSON.stringify({key:'Enter',bubbles:true,cancelable:true,...event})+'))'),true);
+  }
+  assert.equal(await evaluate("document.body.innerText.includes('오답노트에 저장')"),false);
+  await enter();
+  await enter();
   await text(/오답노트에 저장/);
   for(let i=0;i<120&&!await evaluate('!!document.querySelector("iframe")?.contentDocument?.querySelector("math")');i++) await wait(100);
   assert.equal(await evaluate('!!document.querySelector("iframe")?.contentDocument?.querySelector("math")'),true);
+  await text(/답변 다시 생성/);
+  assert.equal(await evaluate("document.querySelectorAll('iframe').length"),1);
   await command('Page.reload');
   await text(/수식 예시/);
   await click('텍스트로 질문');
@@ -107,7 +131,8 @@ try {
     HTMLInputElement.prototype.click=native;
   })()`);
   await imageWidth(62);
-  await evaluate(`document.querySelector('[aria-label="질문 전송"]').click()`);
+  await focus();
+  await enter();
   await text(/오답노트에 저장/);
   assert.equal(await evaluate(`!!document.querySelector('[aria-label="음성 질문 녹음"]')`),false);
   await text(/답변 다시 생성/);
@@ -120,7 +145,41 @@ try {
   await imageWidth(62);
   await click('마이페이지');
   if(process.env.TUTOR_EXPECT_CONNECTED==='1'){
-    await text(/실제 AI 체험 시작/);
+    await evaluate('('+String(function mockDemo(){
+      const fetch=window.fetch.bind(window);
+      window.fetch=async (url,options)=>{
+        const parsed=new URL(String(url),location.href);
+        if (parsed.origin===location.origin) return fetch(url,options);
+        if (parsed.pathname==='/demo/status') return Response.json({live:true});
+        if (parsed.pathname==='/demo/session') {
+          return options?.body==='fixture-code'
+            ? Response.json({token:'fixture-token',remaining:6})
+            : Response.json({detail:'invalid'}, {status:401});
+        }
+        if (parsed.pathname==='/demo/end') return Response.json({ended:true});
+        throw Error('Unexpected external call during smoke test');
+      };
+    })+')()');
+    await text(/체험 코드를 입력하면/);
+    async function submitCode(code) {
+      await evaluate('document.querySelector(\'[aria-label="체험 접속 코드"]\').focus()');
+      await command('Input.dispatchKeyEvent',{type:'keyDown',key:'a',code:'KeyA',windowsVirtualKeyCode:65,modifiers:2});
+      await command('Input.dispatchKeyEvent',{type:'keyUp',key:'a',code:'KeyA',windowsVirtualKeyCode:65,modifiers:2});
+      await command('Input.insertText',{text:code});
+      await enter();
+    }
+    await submitCode('invalid-code');
+    await text(/올바르지 않거나 만료/);
+    await submitCode('fixture-code');
+    await text(/실제 AI 이용 가능/);
+    assert.equal(await evaluate("document.body.innerText.includes('남은 사용량 확인')"),false);
+    await click('상세 안내');
+    await text(/남은 호출 단위 6/);
+    await click('AI 과외 시작하기');
+    await text(/서버 연결 모드/);
+    await click('마이페이지');
+    await click('체험 종료');
+    await text(/체험 코드를 입력하면/);
   }else{
     await text(/이 발표 사이트는 무료 모의 체험/);
     assert.equal(await evaluate("document.body.innerText.includes('실제 AI 체험 시작')"),false);
@@ -140,7 +199,7 @@ try {
   await click('학부모 설정');
   await text(/PIN 변경/);
   assert.equal(await evaluate("localStorage.getItem('ai-tutor.parental.v1').includes('482639')"),false);
-  console.log('사진과 오답노트 복원, 무료 모의 전용 설정 확인');
+  console.log('사진·오답노트·PIN 복원과 체험 설정 확인');
   console.log('수식·기록 복원, 파일 선택·드롭·붙여넣기·미리보기·교체·삭제·모의 이미지 전송 확인');
 }finally{
   socket?.close();

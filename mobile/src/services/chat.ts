@@ -27,6 +27,14 @@ export async function streamChat(question: Question, signal: AbortSignal, delta:
   });
   phase(hasPhoto ? '사진 분석 중…' : '답변 생성 중…');
   if (!response.ok) {
+    if (typeof document !== 'undefined') {
+      if (response.status === 401) throw new Error('체험 시간이 끝났어요. 마이페이지에서 체험을 종료하고 코드를 다시 입력해 주세요.');
+      if (response.status === 429) {
+        const detail = await response.json().catch(() => null);
+        throw new Error(typeof detail?.detail === 'string' && /한도/.test(detail.detail)
+          ? detail.detail : '지금은 요청이 많아요. 잠시 후 다시 시도해 주세요.');
+      }
+    }
     if (response.status === 429) throw new Error('분당 질문 한도에 도달했어요. 잠시 후 다시 시도해 주세요.');
     if (response.status === 503) throw new Error('튜터 서버 설정을 확인해 주세요.');
     if (response.status === 413) throw new Error('사진이 너무 커요. 문제 부분만 잘라 다시 보내 주세요.');

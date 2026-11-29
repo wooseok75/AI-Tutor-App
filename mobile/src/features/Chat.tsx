@@ -19,6 +19,11 @@ export function Chat({ chat, voiceEntry, history, openNote }: { chat: ChatState;
   const scrollToLatest = () => list.current?.scrollToEnd({ animated: false });
   const { status, messages } = chat;
   const enabled = status === 'idle' && !voiceBusy && chat.draft.length <= 3900 && !chat.picking && (!!chat.draft.trim() || !!chat.photo);
+  function send() {
+    if (!enabled) return;
+    chat.send();
+    Keyboard.dismiss();
+  }
   function newChat() {
     if (messages.length || chat.draft || chat.photo) {
       Alert.alert('새 학습을 시작할까요?', '보낸 대화는 학습 기록에 남아요. 작성 중인 초안은 비워져요.', [
@@ -78,11 +83,12 @@ export function Chat({ chat, voiceEntry, history, openNote }: { chat: ChatState;
           label={voice.stage === 'recording' ? '녹음 종료' : '음성 질문 녹음'} disabled={(voiceBusy && voice.stage !== 'recording') || status !== 'idle' || chat.picking}
           onPress={voice.stage === 'recording' ? voice.stop : voice.start} />}
         <TextInput accessibilityLabel="질문 입력" placeholder="질문을 입력하세요" placeholderTextColor={color.muted}
+          {...(web && { blurOnSubmit: true, returnKeyType: 'send' as const, onSubmitEditing: send })}
           maxLength={3900} value={chat.draft} onChangeText={chat.setDraft} multiline textAlignVertical="top"
           onContentSizeChange={({ nativeEvent }) => setInputHeight(Math.ceil(nativeEvent.contentSize.height))}
           scrollEnabled={inputHeight >= 100}
           style={[s.input, { height: chat.draft ? Math.min(100, Math.max(44, inputHeight)) : 44 }]} />
-        <IconButton primary name="send" label="질문 전송" disabled={!enabled} onPress={() => { chat.send(); Keyboard.dismiss(); }} />
+        <IconButton primary name="send" label="질문 전송" disabled={!enabled} onPress={send} />
       </View>
     </View>
   </View>;
