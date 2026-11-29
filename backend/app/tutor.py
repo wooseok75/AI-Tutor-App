@@ -1,4 +1,5 @@
 import asyncio
+from hashlib import sha256
 import json
 import logging
 import os
@@ -243,7 +244,7 @@ async def learning_analysis(request: Request):
         q = analysis.AnalysisRequest.model_validate_json(await read_body(request, 256_000))
     except ValidationError:
         raise HTTPException(422, "학습 대화 형식을 확인해 주세요.") from None
-    key = (q.session_id, q.turns[-1].id)
+    key = (q.session_id, q.turns[-1].id, sha256(q.turns[-1].content.encode()).digest())
     if key in analysis_keys:
         raise HTTPException(409, "이미 분석을 요청한 대화예요.")
     analysis_keys.append(key)

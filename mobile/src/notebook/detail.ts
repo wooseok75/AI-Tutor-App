@@ -41,6 +41,8 @@ export async function analyzeNote(note:Note, offline:boolean, fail:boolean) {
       if (!r.ok) throw new Error('상세 분석에 실패했어요.');
       picks=(await r.json()).picks;
     }
+    const latest=restore(note.session).messages;
+    if(messages.some((m,i)=>latest[i]?.text!==m.text)) return;
     cache(note.id,messages.at(-1)!.id,version,asPassages(picks,packet,messages));
   } finally { clearTimeout(timer); running.delete(note.id); }
 }

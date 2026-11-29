@@ -99,6 +99,18 @@ export function saveReply(session:string,id:number,text:string,status:NonNullabl
     db().runSync('UPDATE learning_sessions SET updated=? WHERE id=?',Date.now(),session);
   });
 }
+// 최신 완료 답변만 바꾼다. 학생 원문·사진·연습 제출은 같은 ID에 그대로 남는다.
+export function replaceReply(session:string,id:number,previous:string,text:string,mode:Mode) {
+  const d=db();
+  d.withTransactionSync(()=>{
+    const result=d.runSync("UPDATE messages SET text=?,mode=? WHERE session=? AND id=? AND role='tutor' AND status='complete' AND text=? AND id=(SELECT MAX(id) FROM messages WHERE session=?)",
+      text,mode,session,id,previous,session);
+    if(!result.changes) throw Error('학습 기록이 바뀌었어요. 기록을 다시 열어 주세요.');
+    d.runSync('DELETE FROM learning_analyses WHERE session=? AND answer=?',session,id);
+    d.runSync('UPDATE wrong_notes SET detail=NULL,revision=NULL,basis=NULL WHERE session=?',session);
+    d.runSync('UPDATE learning_sessions SET updated=? WHERE id=?',Date.now(),session);
+  });
+}
 export function saveAnalysis(session:string,id:number,value:LearningAnalysis) {
   db().withTransactionSync(() => {
     // 삭제 직전에 시작한 분석이 늦게 도착해도 기록을 다시 만들지 않는다.

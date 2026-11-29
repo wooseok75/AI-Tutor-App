@@ -464,3 +464,54 @@ test('출제는 노트의 첫 문제와 그 사진만 사용하고 다른 문제
   assert.deepEqual(sent.attempts,[{id:3,text:'분모를 맞췄어요.'}]);
   assert.deepEqual(store.sets(note.id),[]);
 });
+
+test('마지막 사진·음성 질문 재생성은 기존 답변을 보호하고 완료 때만 교체한다',async t=>{
+  const d=device(t),repo=d.boot(),notes=d.notebook(repo);
+  repo.beginTurn('s',{id:1,text:'첫 문제',inputs:['text']},'풀이',false);
+  repo.saveReply('s',2,'이전 전체 풀이','complete','풀이');
+  const photo={uri:'data:image/jpeg;base64,YWJj',width:1,height:1};
+  repo.beginTurn('s',{id:3,text:'수정한 음성 질문',inputs:['image','voice','text'],photo},'힌트',false);
+  repo.saveReply('s',4,'기존 답변','complete','힌트');
+  repo.saveAnalysis('s',4,{...learning.undecided(),review:['예전 개념']});
+  notes.saveNote('s');notes.cache(notes.listNotes()[0].id,4,'4/2',[]);
+  let calls=0,finish,fail=false;
+  async function streamChat(body,signal,delta){
+    calls++;assert.equal(body.mode,'힌트');assert.equal(body.image,'YWJj');
+    assert.equal(body.question,'수정한 음성 질문');
+    assert.equal(body.history[0].content,'첫 문제');
+    assert.ok(body.history.every(m=>m.content!=='이전 전체 풀이'));
+    delta('새 답변');await new Promise(r=>{finish=r;});
+    if(fail||signal.aborted)throw Error('모의 중단');
+    return {analyze:false,paid:false};
+  }
+  const state=[];let i=0;
+  const react={
+    useState(initial){const k=i++;if(!(k in state))state[k]=initial;
+      return [state[k],v=>{state[k]=typeof v==='function'?v(state[k]):v;}];},
+    useRef(initial){return this.useState({current:initial})[0];},useEffect(){},useCallback(fn){return fn;},
+  };
+  // 트랜스파일된 훅은 함수를 분리 호출한다.
+  react.useRef=initial=>react.useState({current:initial})[0];
+  const api=d.moduleWith(repo,'features/useChat.ts',{
+    react,'react-native':{},'./mockTutor':mockTutor,'./photos':{},'expo-crypto':{randomUUID},
+    './voice/session':{},'./question':{confirmedQuestion},'../notebook/store':d.notebook(repo),
+    '../history/context':{sessionContext},'./learning':learning,'./renderSample':{},
+    '../services/chat':{streamChat},
+  });
+  const render=()=>{i=0;return api.useChat();};
+
+  render().openSession('s');render().allowSolution(false);
+  const first=render().regenerate();await render().regenerate();assert.equal(calls,1);
+  assert.equal(repo.restore('s').messages.at(-1).text,'기존 답변');
+  render().cancel();finish();await first;
+  assert.deepEqual(repo.restore('s').analyses[4].review,['예전 개념']);
+  fail=true;const second=render().regenerate();finish();await second;
+  assert.equal(repo.restore('s').messages.at(-1).text,'기존 답변');
+  fail=false;const retry=render().retry();finish();await retry;
+  const saved=d.boot().restore('s');
+  assert.deepEqual(saved.messages.map(m=>m.id),[1,2,3,4]);
+  assert.equal(saved.messages[3].text,'새 답변');assert.deepEqual(saved.analyses[4].review,[]);
+  assert.equal(d.notebook(repo).listNotes()[0].detail,null);
+  assert.deepEqual(d.sql().prepare('PRAGMA foreign_key_check').all(),[]);
+  assert.equal(d.sql().prepare('PRAGMA integrity_check').get().integrity_check,'ok');
+});

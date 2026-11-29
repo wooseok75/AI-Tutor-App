@@ -14,7 +14,7 @@ import { sessionContext } from '../history/context';
 import { practiceAnalysis, undecided, type LearningAnalysis, type LearningTurn } from './learning';
 import { previewAnswer, previewQuestion } from './renderSample';
 
-type Request = { body: Question; answerId: number; offline: boolean; session:string; partial:string; completed?:boolean };
+type Request = { body: Question; answerId: number; offline: boolean; session:string; partial:string; completed?:boolean; previous?:Message };
 export function useChat() {
   const [messages, setMessages] = useState<Message[]>([]);
   const [draft, updateDraft] = useState('');
@@ -60,9 +60,14 @@ export function useChat() {
   }
   useEffect(refresh, []);
   function saveState(request:Request,state:NonNullable<Message['status']>) {
+    if (request.previous && state!=='complete') return true;
     let saved = true;
-    try { records.saveReply(request.session,request.answerId,request.partial,state,request.body.mode); }
+    try {
+      if(request.previous) records.replaceReply(request.session,request.answerId,request.previous.text,request.partial,request.body.mode);
+      else records.saveReply(request.session,request.answerId,request.partial,state,request.body.mode);
+    }
     catch { saved = false; setStorageError('답변 상태를 저장하지 못했어요. 기기 저장 공간을 확인해 주세요.'); }
+    if(!saved && request.previous) return false;
     setMessages(prev=>[...prev.filter(m=>m.id!==request.answerId),{id:request.answerId,role:'tutor',text:request.partial,status:state,mode:request.body.mode,offline:request.offline}]);
     return saved;
   }
@@ -71,6 +76,7 @@ export function useChat() {
     catch { setStorageError('학습 분석을 저장하지 못했어요.'); }
     if (session.current===id) setAnalyses(prev=>({...prev,[answerId]:value}));
   }
+  const analysisJobs = useRef(new Map<string,AbortController>());
   const jobs = useRef(new Set<AbortController>());
   const [analyses, setAnalyses] = useState<Record<number, LearningAnalysis>>({});
   function clearAnalysis() {
@@ -82,12 +88,14 @@ export function useChat() {
     const id = session.current ||= randomUUID();
     const answerId = turns[turns.length - 1].id;
     const job = new AbortController();
+    const key=id+'/'+answerId;
+    analysisJobs.current.set(key,job);
     jobs.current.add(job);
     const timer = setTimeout(() => job.abort(), 20000);
     let result = undecided();
     try { result = await fetchAnalysis(id, turns, paid, job.signal); }
     catch { /* 분석 실패는 판단 보류로 처리한다. */ }
-    finally { clearTimeout(timer); jobs.current.delete(job); }
+    finally { clearTimeout(timer); jobs.current.delete(job); if(analysisJobs.current.get(key)===job) analysisJobs.current.delete(key); }
     if (!job.signal.aborted) recordAnalysis(id,answerId,result);
   }
   const sequence = useRef(0);
@@ -166,7 +174,7 @@ export function useChat() {
     }
     setPhase(request.offline ? '모의 답변 준비 중…' : '서버 설정 확인 중…');
     setStatus('loading');
-    setMessages(prev => prev.filter(m => m.id !== request.answerId));
+    if(!request.previous) setMessages(prev => prev.filter(m => m.id !== request.answerId));
     let answer = '';
     let checkpoint = Date.now();
     let analysisAllowed = false;
@@ -175,6 +183,7 @@ export function useChat() {
       if (active.current !== controller) return;
       answer += chunk;
       request!.partial=answer;
+      if (request!.previous) return;
       if (Date.now() - checkpoint >= 1500) {
         checkpoint = Date.now();
         try { records.saveReply(request!.session,request!.answerId,answer,'pending',request!.body.mode); }
@@ -205,10 +214,19 @@ export function useChat() {
         paid = outcome.paid;
       }
       if (active.current !== controller) return;
+      if (request.previous && !answer.trim()) throw Error('재생성된 답변이 비어 있어요.');
+      if(request.previous?.text===answer && request.previous.mode===request.body.mode){
+        pending.current=null;setStatus('idle');return;
+      }
       if (!saveState(request,'complete')) {
+        if(request.previous) throw Error('새 답변을 저장하지 못했어요. 이전 답변을 유지해요.');
         setStatus('error'); setError('완료된 답변을 저장하지 못했어요. 다시 시도하면 저장만 재시도해요.');
         request.completed = true;
         return;
+      }
+      if(request.previous){
+        analysisJobs.current.get(request.session+'/'+request.answerId)?.abort();
+        setAnalyses(prev=>{const next={...prev};delete next[request.answerId];return next;});
       }
       refresh();
       history.current = [...request.body.history, { id: request.answerId - 1, role: 'user' as const, content: request.body.question || '첨부한 문제 사진', image: request.body.image },
@@ -260,6 +278,24 @@ export function useChat() {
     setDraft(''); clearPhoto();
     void respond();
   }
+  // 같은 세션 마지막 학생 발화로 재구성한다. 취소·실패 때는 기존 완료 답변이 계속 보인다.
+  async function regenerate() {
+    if(active.current || pending.current || !session.current) return;
+    try {
+      const saved=records.restore(session.current);
+      const last=saved.messages.at(-1), student=saved.messages.at(-2);
+      if(last?.role!=='tutor' || last.status!=='complete' || student?.role!=='user' ||
+        student.offline!==offline || last.id!==messages.at(-1)?.id) return;
+      if(student.missingPhoto) throw Error('원본 사진을 찾을 수 없어요.');
+      const next=permittedMode(mode,solutionAllowed.current);
+      const prior=saved.messages.slice(0,-2);
+      const latest=[...prior].reverse().find(m=>m.offline===offline && saved.analyses[m.id]?.review.length);
+      pending.current={session:session.current,answerId:last.id,partial:'',offline,previous:last,
+        body:{question:student.text,image:student.photo?records.photoPixels(student.photo):undefined,
+          mode:next,history:sessionContext(prior,offline,latest?saved.analyses[latest.id]:undefined,next)}};
+      await respond();
+    } catch { setStorageError('재생성할 질문이나 원본 사진을 읽지 못했어요. 기록을 확인해 주세요.'); }
+  }
   function cancel() {
     if (active.current && pending.current) saveState(pending.current,'cancelled');
     active.current?.abort();
@@ -308,6 +344,6 @@ export function useChat() {
     stopTutorRequests: () => { if (active.current && !pending.current?.offline) cancel(); for (const job of jobs.current) job.abort(); },
     messages, analyses, draft, setDraft, addTranscript, mode, setMode, canSolve, allowSolution, photo, setPhoto, choosePhoto, picking, phase, status, error, offline, setOffline,
     photoCandidate,originalPhoto,confirmPhoto,clearPhoto,cancelPhotoEdit:()=>setPhotoCandidate(null),
-    send, retry: respond, reset, cancel, failNext, setFailNext };
+    send, regenerate, retry: respond, reset, cancel, failNext, setFailNext };
 }
 export type ChatState = ReturnType<typeof useChat>;
