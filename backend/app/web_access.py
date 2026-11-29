@@ -1,0 +1,199 @@
+"""발표용 공개 서버의 인증과 사용량 예약. 단일 인스턴스의 지속 디스크에 저장한다."""
+import asyncio
+from contextlib import closing, contextmanager
+import hashlib
+import hmac
+import os
+from pathlib import Path
+import secrets
+import sqlite3
+from uuid import UUID
+from time import time
+
+from fastapi import APIRouter, HTTPException, Request
+from starlette.responses import JSONResponse
+
+from .tutor import read_body
+
+router = APIRouter(prefix="/demo")
+enabled = os.getenv("WEB_PUBLIC_DEMO") == "1"
+ROUTES = {"/chat": 2, "/analysis": 1, "/practice/generate": 1, "/practice/grade": 1,
+          "/notebook/detail": 1, "/speech/transcriptions": 1}
+unit_limit = int(os.getenv("WEB_SESSION_UNITS", "12"))
+budget_cents = int(os.getenv("WEB_BUDGET_CENTS", "100"))
+total_units = int(os.getenv("WEB_TOTAL_UNITS", "30"))
+# 모델 입력 최대 컨텍스트/출력 제한보다 보수적인 예약액. 실제 사용 비용은 공급자가 계산한다.
+cents_per_call = 35
+slots = asyncio.Semaphore(2)
+
+
+def digest(value):
+    return hashlib.sha256(value.encode()).hexdigest()
+
+
+@contextmanager
+def ledger():
+    path = os.environ["WEB_LEDGER_PATH"]
+    with closing(sqlite3.connect(path, timeout=2)) as db, db:
+        db.executescript("""
+            CREATE TABLE IF NOT EXISTS sessions(token TEXT PRIMARY KEY, epoch TEXT, expiry INTEGER, used INTEGER, unlocked INTEGER);
+            CREATE TABLE IF NOT EXISTS limits(name TEXT PRIMARY KEY, used INTEGER);
+            CREATE TABLE IF NOT EXISTS requests(token TEXT, id TEXT, PRIMARY KEY(token,id));
+        """)
+        db.execute("BEGIN IMMEDIATE")
+        yield db
+
+
+def increment(db, name, amount, limit):
+    db.execute("INSERT OR IGNORE INTO limits VALUES(?,0)", (name,))
+    row = db.execute("UPDATE limits SET used=used+? WHERE name=? AND used+?<=?", (amount, name, amount, limit))
+    if not row.rowcount:
+        raise HTTPException(429, "체험 한도에 도달했어요.")
+
+
+def active_session(db, request):
+    token = request.headers.get("authorization", "").removeprefix("Bearer ")
+    key = digest(token)
+    session = db.execute("SELECT used,unlocked FROM sessions WHERE token=? AND epoch=? AND expiry>?",
+                         (key, epoch(), int(time()))).fetchone()
+    if not session:
+        raise HTTPException(401, "유효한 체험 코드로 다시 시작해 주세요.")
+    return key, session
+
+
+def epoch():
+    return os.getenv("WEB_DEMO_EPOCH", "1") + ":" + os.getenv("WEB_DEMO_CODE_SHA256", "")
+
+
+def validate_settings():
+    if not enabled or os.getenv("TUTOR_PROVIDER", "mock") == "mock":
+        return
+    now = time()
+    code = os.getenv("WEB_DEMO_CODE_SHA256", "")
+    if not 1 <= unit_limit <= 100 or not 1 <= total_units <= 1000 or not 35 <= budget_cents <= 35000:
+        raise RuntimeError("Set a bounded public demo budget.")
+    if len(code) != 64 or int(os.getenv("WEB_DEMO_EXPIRES", "0")) <= now:
+        raise RuntimeError("Public demo requires a code hash and expiry.")
+    path = Path(os.getenv("WEB_LEDGER_PATH", ""))
+    if not path.is_absolute() or not path.parent.is_dir():
+        raise RuntimeError("Public demo requires an absolute ledger path on a persistent volume.")
+    for name in ("OPENAI_MODEL", "OPENAI_VISION_MODEL", "NOTEBOOK_MODEL", "PRACTICE_MODEL"):
+        if os.getenv(name) and os.environ[name] != "gpt-5.4-mini":
+            raise RuntimeError("Public demo permits only the budgeted model.")
+    if os.getenv("STT_PROVIDER") == "openai" and os.getenv("OPENAI_STT_MODEL", "gpt-transcribe") != "gpt-transcribe":
+        raise RuntimeError("Public demo permits only the budgeted transcription model.")
+    with ledger():
+        pass
+
+
+@router.post("/session")
+async def create_session(request: Request):
+    if not enabled or os.getenv("TUTOR_PROVIDER", "mock") != "openai":
+        raise HTTPException(503, "현재 실제 AI 체험이 닫혀 있어요.")
+    code = (await read_body(request, 128)).decode("ascii", errors="replace").strip()
+    now = int(time())
+    code_hash = os.environ["WEB_DEMO_CODE_SHA256"]
+    expected_expiry = int(os.environ["WEB_DEMO_EXPIRES"])
+    with ledger() as db:
+        # 잘못된 시도도 커밋해 초당 인증 시도를 서버 전체에서 제한한다.
+        increment(db, "login:"+str(now//60), 1, 12)
+        if now >= expected_expiry or not hmac.compare_digest(digest(code), code_hash):
+            invalid = True
+        else:
+            invalid = False
+            increment(db, "issue:"+epoch(), 1, 40)
+            token = secrets.token_urlsafe(32)
+            expiry = min(now+3600, expected_expiry)
+            db.execute("INSERT INTO sessions VALUES(?,?,?,0,0)", (digest(token), epoch(), expiry))
+    if invalid:
+        raise HTTPException(401, "체험 코드가 올바르지 않거나 만료됐어요.")
+    return JSONResponse({"token":token,"remaining":unit_limit,"expires":expiry}, headers={"Cache-Control":"no-store"})
+
+
+@router.get("/usage")
+async def usage(request: Request):
+    if not enabled or os.getenv("TUTOR_PROVIDER", "mock") != "openai":
+        raise HTTPException(503, "현재 실제 AI 체험이 닫혀 있어요.")
+    with ledger() as db:
+        _, (used, _) = active_session(db, request)
+    return JSONResponse({"remaining":max(0,unit_limit-used)}, headers={"Cache-Control":"no-store"})
+
+
+class DemoGate:
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        route = scope.get("path", "").rstrip("/")
+        if not (scope["type"] == "http" and scope["method"] == "POST" and route in ROUTES):
+            return await self.app(scope, receive, send)
+        if slots.locked():
+            return await JSONResponse({"detail":"다른 요청이 처리 중이에요."},429)(scope,receive,send)
+        async with slots:
+            request = Request(scope)
+            try:
+                if os.getenv("TUTOR_PROVIDER", "mock") == "openai":
+                    self.reserve(request, ROUTES[route])
+            except HTTPException as error:
+                return await JSONResponse({"detail":error.detail}, error.status_code)(scope,receive,send)
+            await self.app(scope, receive, send)
+
+    @staticmethod
+    def reserve(request, units):
+        request_id = request.headers.get("x-demo-request", "")
+        try:
+            request_id = str(UUID(request_id))
+        except ValueError:
+            raise HTTPException(400, "유효한 요청 식별자가 필요해요.") from None
+        with ledger() as db:
+            token, (used, unlocked) = active_session(db, request)
+            if used + units > unit_limit:
+                raise HTTPException(429, "이 세션의 체험 한도에 도달했어요.")
+            row = db.execute("INSERT OR IGNORE INTO requests VALUES(?,?)", (token, request_id))
+            if not row.rowcount:
+                raise HTTPException(409, "이미 접수된 요청이에요.")
+            increment(db, "total-units", units, total_units)
+            increment(db, "reserved-cents", cents_per_call*units, budget_cents)
+            db.execute("UPDATE sessions SET used=used+? WHERE token=?", (units, token))
+            request.state.demo_solution_allowed = bool(unlocked)
+
+
+@router.post("/end")
+async def end(request: Request):
+    if not enabled or os.getenv("TUTOR_PROVIDER", "mock") != "openai":
+        raise HTTPException(503, "현재 실제 AI 체험이 닫혀 있어요.")
+    with ledger() as db:
+        token, _ = active_session(db, request)
+        db.execute("DELETE FROM sessions WHERE token=?", (token,))
+    return {"ended":True}
+
+
+@router.post("/lock")
+async def lock(request: Request):
+    if not enabled or os.getenv("TUTOR_PROVIDER", "mock") != "openai":
+        raise HTTPException(503, "현재 실제 AI 체험이 닫혀 있어요.")
+    with ledger() as db:
+        token, _ = active_session(db, request)
+        db.execute("UPDATE sessions SET unlocked=0 WHERE token=?", (token,))
+    return {"locked":True}
+
+
+@router.post("/solution")
+async def unlock(request: Request):
+    if not enabled or os.getenv("TUTOR_PROVIDER", "mock") != "openai":
+        raise HTTPException(503, "현재 실제 AI 체험이 닫혀 있어요.")
+    pin = (await read_body(request, 32)).decode("ascii", errors="replace")
+    verifier = os.getenv("WEB_SOLUTION_PIN_SCRYPT", "")
+    with ledger() as db:
+        token, _ = active_session(db, request)
+        increment(db, "unlock:"+str(int(time())//60), 1, 5)
+    salt, sep, expected = verifier.partition(":")
+    if not sep or len(pin)!=6 or not pin.isascii() or not pin.isdecimal():
+        raise HTTPException(403, "풀이 모드 승인 정보를 확인해 주세요.")
+    hashed = hashlib.scrypt(pin.encode(), salt=bytes.fromhex(salt), n=16384, r=8, p=1).hex()
+    if not hmac.compare_digest(hashed, expected):
+        raise HTTPException(403, "풀이 모드 승인 정보를 확인해 주세요.")
+    with ledger() as db:
+        token, _ = active_session(db, request)
+        db.execute("UPDATE sessions SET unlocked=1 WHERE token=?", (token,))
+    return {"unlocked":True}

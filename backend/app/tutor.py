@@ -223,6 +223,8 @@ async def chat(request: Request):
     except ValidationError:
         raise HTTPException(422, "질문 내용 또는 사진 형식을 확인해 주세요.") from None
     del data
+    if q.mode == "풀이" and getattr(request.state, "demo_solution_allowed", None) is False:
+        raise HTTPException(403, "웹 체험의 서버 풀이 승인이 필요해요.")
     if (provider == "openai" and q.mode == "힌트"
             and request.headers.get("x-coach-policy") != coach_review.VERSION):
         raise HTTPException(428, "검토 비용 안내가 포함된 앱으로 업데이트해 주세요.")
