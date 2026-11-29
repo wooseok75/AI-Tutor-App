@@ -108,3 +108,35 @@ else:
                 self.fail("database failure accepted")
             self.assertEqual(unavailable.exception.status_code, 503)
             self.assertNotIn("fixture-secret", unavailable.exception.detail)
+
+    def test_render_tls_profile_is_opt_in_and_private_host_only(self):
+        internal = "postgresql://fixture:secret@dpg-example-a/ledger?sslmode=disable&sslrootcert=system"
+        external = "postgresql://fixture:secret@dpg-example-a.oregon-postgres.render.com/ledger"
+        with patch.dict(os.environ, {"RENDER": "true", "WEB_LEDGER_TLS_PROFILE": "verify-full"}):
+            self.assertEqual(web_access.ledger_tls(internal), {"sslmode": "verify-full", "sslrootcert": "system"})
+        with patch.dict(os.environ, {"RENDER": "true", "WEB_LEDGER_TLS_PROFILE": "render-internal",
+                                     "PGHOSTADDR": "", "PGSERVICE": ""}):
+            self.assertEqual(web_access.ledger_tls(internal),
+                             {"sslmode": "require", "sslrootcert": "", "gssencmode": "disable"})
+            for dsn in (external, internal + "&hostaddr=127.0.0.1", internal + "&service=fixture",
+                        "postgresql://fixture@dpg-example-a,example.com/ledger"):
+                with self.assertLogs("uvicorn.error", "WARNING"), self.assertRaises(HTTPException) as rejected:
+                    web_access.ledger_tls(dsn)
+                self.assertEqual(rejected.exception.status_code, 503)
+            with patch.dict(os.environ, RENDER=""), self.assertLogs("uvicorn.error", "WARNING"), \
+                    self.assertRaises(HTTPException):
+                web_access.ledger_tls(internal)
+
+    def test_ledger_tls_failure_logs_category_without_connection_details(self):
+        secret = "postgresql://fixture:password@dpg-example-a/ledger"
+        error = psycopg.OperationalError("SSL certificate verify failed: unknown ca: " + secret)
+        with patch.dict(os.environ, WEB_LEDGER_DATABASE_URL=secret, WEB_LEDGER_TLS_PROFILE="verify-full"), \
+                patch.object(psycopg, "connect", side_effect=error) as connect, \
+                self.assertLogs("uvicorn.error", "WARNING") as logs:
+            with self.assertRaises(HTTPException) as failure, web_access.ledger():
+                self.fail("원장 오류 시 요청이 실행됐어요.")
+        connect.assert_called_once()
+        self.assertEqual(failure.exception.status_code, 503)
+        self.assertIn("stage=connect kind=tls_certificate", logs.output[0])
+        self.assertNotIn(secret, logs.output[0] + failure.exception.detail)
+        self.assertNotIn("password", logs.output[0])

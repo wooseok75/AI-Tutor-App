@@ -11,11 +11,11 @@
 
 ## 지속 원장과 무료 플랜
 
-Render 무료 Web Service의 파일은 재시작·절전·재배포로 사라질 수 있다. 기존 로컬 SQLite 원장은 개발 테스트에만 사용한다. 공개 서버는 외부 PostgreSQL을 TLS 호스트 검증으로 연결하고, 운영자가 먼저 초기화한 원장 ID와 누적 카운터를 확인한다. 연결이 끊기거나 원장이 다르면 실제 요청을 차단한다.
+Render 무료 Web Service의 파일은 재시작·절전·재배포로 사라질 수 있다. 기존 로컬 SQLite 원장은 개발 테스트에만 사용한다. 공개 서버는 별도 PostgreSQL에 TLS로 연결하고, 운영자가 먼저 초기화한 원장 ID와 누적 카운터를 확인한다. 연결이 끊기거나 원장이 다르면 실제 요청을 차단한다.
 
 발표 기간이 30일 이내면 무료 Render Postgres를 검토할 수 있다. 만료일과 TLS 호스트명 검증이 가능한 연결 주소를 확인한다. 다른 선택지는 Neon Free 등의 별도 PostgreSQL이다. 프로젝트를 새로 만들어 원장을 갈아끼우면 기존 예산을 이어받을 수 없다. 기존 원장을 유지하고, 만료·장애 시 실제 체험을 중단한다. 한도 원장에는 질문, 답변, 사진, 원본 접속 코드, API 키를 저장하지 않는다. [Render 무료 환경](https://render.com/docs/free) · [Neon 플랜](https://neon.com/pricing)
 
-전용 빈 DB에서 SQL 콘솔 또는 psql로 [web_ledger.sql](../backend/web_ledger.sql)을 **한 번** 실행한다. 마지막 SELECT가 반환한 ID를 WEB_LEDGER_ID에 입력한다. API는 새 원장을 자동 생성하지 않는다. 연결에 사용하는 PostgreSQL 호스트는 GUI에 표시된 인증서 유효 호스트여야 한다.
+전용 빈 DB에서 SQL 콘솔 또는 psql로 [web_ledger.sql](../backend/web_ledger.sql)을 **한 번** 실행한다. 마지막 SELECT가 반환한 ID를 WEB_LEDGER_ID에 입력한다. API는 새 원장을 자동 생성하지 않는다. Render 내부 연결은 API 서비스와 DB가 같은 계정·지역에 있을 때 사용한다. Dashboard의 Internal Database URL과 WEB_LEDGER_TLS_PROFILE=render-internal을 함께 설정한다. 내부 자체 서명 인증서에는 TLS를 강제하는 require를 사용한다. External Database URL이나 다른 제공자의 URL에는 기본값 verify-full을 사용한다. [Render 내부 연결 TLS](https://render.com/docs/postgresql-creating-connecting#internal-connections)
 
 ## API Web Service에서만 입력할 값
 
@@ -25,6 +25,7 @@ Render 무료 Web Service의 파일은 재시작·절전·재배포로 사라질
 | WEB_REQUIRE_POSTGRES | 1. Blueprint 기본값. |
 | WEB_ALLOWED_ORIGINS | 위에서 입력한 기존 사이트의 정확한 HTTPS 출처. |
 | WEB_LEDGER_DATABASE_URL | 전용 PostgreSQL 연결 문자열. Render 백엔드 Environment에만 입력한다. |
+| WEB_LEDGER_TLS_PROFILE | Render Internal Database URL에서만 render-internal. 외부 연결은 기본값 verify-full. |
 | WEB_LEDGER_ID | 초기화 SQL이 반환한 원장 ID. |
 | OPENAI_API_KEY | 운영자가 백엔드 Environment에 입력한다. |
 | OPENAI_MODEL, OPENAI_VISION_MODEL | gpt-5.4-mini. 선택 모델을 설정하는 경우 같은 모델을 사용한다. |
@@ -44,3 +45,7 @@ Render 무료 Web Service의 파일은 재시작·절전·재배포로 사라질
 - 실제 설정을 배포하더라도 합성 코드 인증과 사용량 조회는 OpenAI를 호출하지 않는다. API 검증에서는 학생 콘텐츠를 쓰지 않는다. 실제 질문 테스트는 별도 승인 이후에 진행한다.
 - 중단하려면 백엔드의 WEB_LIVE_ENABLED를 0으로 바꾸고 Save and deploy를 적용한다. 적용을 기다리지 못하는 긴급 상황에는 Web Service를 Suspend하거나 OpenAI 관리 화면에서 이 서비스 전용 키를 폐기한다. 이미 공급자에 전달된 요청까지 회수할 수는 없다.
 - 발표에서는 이름·학교·얼굴이 없는 합성 문제만 사용한다. 실제 요청의 외부 전송 동의는 기능에 유지한다. HTTP 접근 로그를 끄고 학생 질문·사진을 앱 서버 로그에 기록하지 않는다. 학생에게 서비스를 열기 전 학교 운영 담당자와 국외 전송, 보유·삭제 및 문의처를 확인한다. 만 14세 미만 아동 개인정보를 처리할 계획이라면 법정대리인 동의 및 확인 절차도 별도로 검토한다. [개인정보보호위원회 안내](https://pipc.go.kr/np/cop/bbs/selectBoardArticle.do?bbsId=BS292&mCode=C050010000&nttId=10951)
+
+## 원장 연결 진단
+
+실제 AI를 닫은 상태에서 API 서비스를 재배포하고 /demo/status의 ledgerReady를 확인한다. false이면 Render 로그의 web_ledger 항목을 확인한다. tls_certificate는 인증서 또는 CA 검증, tls_handshake는 TLS 협상, authentication은 DB 인증, dns는 이름 확인, timeout은 시간 초과를 뜻한다. identity_mismatch이면 초기화 SQL이 반환한 원장 ID를 다시 확인한다. 로그에는 정해진 분류와 SQLSTATE만 기록한다. Internal Database URL이나 비밀번호를 로그나 채팅에 붙이지 않는다.

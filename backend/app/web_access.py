@@ -3,6 +3,7 @@ import asyncio
 from contextlib import closing, contextmanager
 import hashlib
 import hmac
+import logging
 import os
 import re
 from pathlib import Path
@@ -12,12 +13,14 @@ from uuid import UUID
 from time import time
 
 import psycopg
+from psycopg.conninfo import conninfo_to_dict
 from fastapi import APIRouter, HTTPException, Request
 from starlette.responses import JSONResponse
 
 from .tutor import read_body
 
 router = APIRouter(prefix="/demo")
+logger = logging.getLogger("uvicorn.error")
 enabled = os.getenv("WEB_PUBLIC_DEMO") == "1" or os.getenv("RENDER") == "true"
 ROUTES = {"/chat": 2, "/analysis": 1, "/practice/generate": 1, "/practice/grade": 1,
           "/notebook/detail": 1}
@@ -33,20 +36,64 @@ def digest(value):
     return hashlib.sha256(value.encode()).hexdigest()
 
 
+def ledger_tls(dsn):
+    profile = os.getenv("WEB_LEDGER_TLS_PROFILE", "verify-full")
+    if profile == "verify-full":
+        return {"sslmode": "verify-full", "sslrootcert": "system"}
+    if profile == "render-internal" and os.getenv("RENDER") == "true":
+        params = conninfo_to_dict(dsn)
+        # 내부의 단일 Render 호스트만 허용하고 libpq의 우회 연결 옵션도 차단한다.
+        if (dsn.startswith(("postgresql://", "postgres://"))
+                and re.fullmatch(r"dpg-[a-z0-9-]+", params.get("host", ""))
+                and not (params.get("hostaddr") or params.get("service")
+                         or os.getenv("PGHOSTADDR") or os.getenv("PGSERVICE"))):
+            return {"sslmode": "require", "sslrootcert": "",
+                    "gssencmode": "disable"}
+    logger.warning("web_ledger stage=configuration kind=tls_profile_rejected")
+    raise HTTPException(503, "원장 TLS 설정을 확인해 주세요.")
+
+
+def log_ledger_failure(stage, error):
+    # 연결 오류 원문은 분류에만 사용한다. DSN, 원문, traceback은 기록하지 않는다.
+    message = str(error).lower()
+    state = error.sqlstate
+    if "certificate" in message or "unknown ca" in message:
+        kind = "tls_certificate"
+    elif "ssl" in message or "tls" in message:
+        kind = "tls_handshake"
+    elif state in ("28P01", "28000") or "password authentication failed" in message:
+        kind = "authentication"
+    elif "timeout" in message:
+        kind = "timeout"
+    elif "could not translate host" in message:
+        kind = "dns"
+    elif isinstance(error, psycopg.ProgrammingError) and stage == "connect":
+        kind = "connection_config"
+    else:
+        kind = "connection" if stage == "connect" else "database"
+    safe_state = state if state and re.fullmatch(r"[0-9A-Z]{5}", state) else "-"
+    logger.warning("web_ledger stage=%s kind=%s sqlstate=%s", stage, kind, safe_state)
+
+
 @contextmanager
 def ledger():
     dsn = os.getenv("WEB_LEDGER_DATABASE_URL")
     if dsn:
+        stage = "connect"
         try:
-            with psycopg.connect(dsn, connect_timeout=5, sslmode="verify-full",
-                                 sslrootcert="system", options="-c statement_timeout=5000 -c lock_timeout=3000") as db:
+            tls = ledger_tls(dsn)
+            with psycopg.connect(dsn, connect_timeout=5, options="-c statement_timeout=5000 -c lock_timeout=3000",
+                                 **tls) as db:
+                stage = "transaction"
                 # 모든 예약과 운영 변경을 하나의 기존 원장 행으로 직렬화한다.
                 identity = db.execute("SELECT id FROM demo_ledger_identity FOR UPDATE").fetchone()
                 if identity != (os.getenv("WEB_LEDGER_ID"),):
+                    logger.warning("web_ledger stage=transaction kind=identity_mismatch")
                     raise HTTPException(503, "체험 원장을 확인할 수 없어요.")
                 yield PostgresLedger(db)
             return
-        except psycopg.Error:
+        except psycopg.Error as error:
+            log_ledger_failure(stage, error)
             raise HTTPException(503, "사용량을 확인할 수 없어서 실제 AI를 잠시 중단했어요.") from None
     if os.getenv("RENDER") == "true" or os.getenv("WEB_REQUIRE_POSTGRES") == "1":
         raise HTTPException(503, "지속 사용량 저장소를 설정해 주세요.")
@@ -126,6 +173,7 @@ def validate_settings():
 def validate_ledger():
     with ledger() as db:
         if db.execute("SELECT count(*) FROM limits WHERE name IN ('total-units','reserved-cents')").fetchone() != (2,):
+            logger.warning("web_ledger stage=transaction kind=missing_counters")
             raise RuntimeError("Public demo ledger counters are missing.")
         db.execute("SELECT token FROM sessions LIMIT 0")
         db.execute("SELECT id FROM requests LIMIT 0")
