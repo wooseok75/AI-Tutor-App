@@ -119,8 +119,12 @@ try {
   await text(/오답노트에 저장됨/);
   await imageWidth(62);
   await click('마이페이지');
-  await text(/이 발표 사이트는 무료 모의 체험/);
-  assert.equal(await evaluate("document.body.innerText.includes('실제 AI 체험 시작')"),false);
+  if(process.env.TUTOR_EXPECT_CONNECTED==='1'){
+    await text(/실제 AI 체험 시작/);
+  }else{
+    await text(/이 발표 사이트는 무료 모의 체험/);
+    assert.equal(await evaluate("document.body.innerText.includes('실제 AI 체험 시작')"),false);
+  }
   await click('학부모 설정');
   await click('PIN 등록');
   for(const label of ['새 PIN','새 PIN 확인']){

@@ -32,7 +32,8 @@
     "android": "expo start --android",
     "ios": "expo start --ios",
     "web": "expo start --web",
-    "export:web-demo": "node export-web-demo.mjs"
+    "export:web-demo": "node export-web-demo.mjs",
+    "export:web-render": "node export-web-demo.mjs --render"
   },
   "private": true
 }

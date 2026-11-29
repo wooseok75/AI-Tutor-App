@@ -190,6 +190,9 @@ def policy():
 def authorized_provider(request: Request):
     """답변과 분석 모두 같은 과금 동의 및 요청 예산을 사용한다."""
     provider = os.getenv("TUTOR_PROVIDER", "mock")
+    if provider == "openai" and (os.getenv("WEB_PUBLIC_DEMO") == "1" or os.getenv("RENDER") == "true"):
+        if os.getenv("WEB_LIVE_ENABLED") != "1" or not getattr(request.state, "demo_reserved", False):
+            raise HTTPException(403, "인증된 웹 체험 요청만 사용할 수 있어요.")
     if provider == "openai" and request.headers.get("x-tutor-approved") != "yes":
         raise HTTPException(428, "유료 API 호출 동의가 필요합니다.")
     if provider not in ("mock", "openai") or (provider == "openai" and

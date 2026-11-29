@@ -3,11 +3,16 @@ services:
     name: ai-tutor-web
     runtime: static
     autoDeployTrigger: off
-    buildCommand: cd mobile && npm ci && npm run export:web-demo
+    buildCommand: cd mobile && npm ci && npm run export:web-render
     staticPublishPath: ./mobile/dist
     envVars:
       - key: NODE_VERSION
         value: 26.13.1
+      - key: WEB_RENDER_API_HOSTNAME
+        fromService:
+          name: ai-tutor-presentation-api
+          type: web
+          envVarKey: RENDER_EXTERNAL_HOSTNAME
     headers:
       - path: /*
         name: Cross-Origin-Opener-Policy
@@ -29,4 +34,27 @@ services:
         value: DENY
       - path: /*
         name: Content-Security-Policy
-        value: "connect-src 'self'; object-src 'none'; base-uri 'self'"
+        value: "connect-src 'self' https://ai-tutor-presentation-api.onrender.com; object-src 'none'; base-uri 'self'"
+  - type: web
+    name: ai-tutor-presentation-api
+    runtime: python
+    plan: free
+    autoDeployTrigger: off
+    buildCommand: pip install -r backend/requirements.txt
+    startCommand: uvicorn app.main:app --app-dir backend --host 0.0.0.0 --port "$PORT" --workers 1 --no-access-log --no-proxy-headers
+    healthCheckPath: /health
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.12.9
+      - key: WEB_PUBLIC_DEMO
+        value: "1"
+      - key: WEB_REQUIRE_POSTGRES
+        value: "1"
+      - key: WEB_LIVE_ENABLED
+        value: "0"
+      - key: TUTOR_PROVIDER
+        value: mock
+      - key: STT_PROVIDER
+        value: mock
+      - key: WEB_ALLOWED_ORIGINS
+        sync: false

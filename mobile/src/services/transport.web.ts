@@ -12,8 +12,14 @@ export async function fetch(url: string, init?: RequestInit) {
 
 export async function startDemo(code: string) {
   if (!base) throw Error('실제 AI 서버 주소가 설정되지 않았어요.');
+  // 서버가 절전에서 깨어났고 실제 체험이 열린 것을 확인한 뒤에만 접속 코드를 보낸다.
+  const status = await fetch(base + '/demo/status', { signal: AbortSignal.timeout(75000) });
+  if (!status.ok || (await status.json()).live !== true)
+    throw Error('실제 AI 체험이 닫혀 있어요. 무료 모의 체험은 이용할 수 있어요.');
   const response = await fetch(base + '/demo/session', {method:'POST', body:code, signal:AbortSignal.timeout(15000)});
-  if (!response.ok) throw Error('체험 코드를 확인하거나 잠시 후 다시 시도해 주세요.');
+  if (response.status === 503) throw Error('실제 AI 체험이 닫혀 있어요. 무료 모의 체험은 이용할 수 있어요.');
+  if (response.status === 429) throw Error('체험 요청 한도에 도달했어요.');
+  if (!response.ok) throw Error('체험 코드가 올바르지 않거나 만료됐어요.');
   const data = await response.json();
   if (typeof data.token !== 'string') throw Error('체험 서버 응답을 확인해 주세요.');
   token = data.token;

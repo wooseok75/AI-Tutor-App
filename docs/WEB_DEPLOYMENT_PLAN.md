@@ -61,3 +61,5 @@ node serve-web.mjs
 ## 비용 예시
 
 Render Starter 컴퓨팅이 월 US$7, 디스크는 월 US$0.25/GB로 안내된다. 무료 모의 시연에서는 지속 디스크와 OpenAI 호출을 사용하지 않는다. GPT‑5.4 mini에서 입력 2,000개·출력 200개 토큰이 드는 호출을 두 번 하면 약 US$0.0048이다. 사진·후속 대화·추가 분석 비용은 사용량에 따라 달라진다. [Render 가격](https://render.com/pricing) · [OpenAI 모델 가격](https://developers.openai.com/api/docs/models/gpt-5.4-mini)
+
+실제 AI를 연결하는 현재 절차는 [Render 실제 AI 준비](RENDER_LIVE_DEMO.md)를 따른다. 이 문서의 무료 단독 배포 설명은 7057044 당시 기록이다.
