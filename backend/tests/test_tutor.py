@@ -64,12 +64,54 @@ class TutorTests(unittest.IsolatedAsyncioTestCase):
         return [json.loads(line) for line in response.text.splitlines()]
 
     @staticmethod
-    def review_result(decision, quote="", replacement="", title=""):
-        verdict = json.dumps({"decision": decision, "student_quote": quote, "replacement": replacement,
-                              "study_title": title,
-                              "reason": {"step": "single_step", "confirm": "student_answer", "block": "answer_leak"}[decision]})
+    def review_result(decision, quote="", replacement="", title="", reason=None):
+        verdict = {"decision": decision, "student_quote": quote, "replacement": replacement,
+                   "reason": reason or {"step": "single_step", "confirm": "student_answer", "block": "answer_leak"}[decision]}
+        if title is not None:
+            verdict["study_title"] = title
         return httpx2.Response(200, json={"status":"completed", "output":[{"type":"message",
-            "role":"assistant", "content":[{"type":"output_text","text":verdict,"annotations":[]}]}]})
+            "role":"assistant", "content":[{"type":"output_text","text":json.dumps(verdict),"annotations":[]}]}]})
+
+    @staticmethod
+    def generation_result(draft):
+        events = [{"type": "response.output_text.delta", "delta": draft},
+                  {"type": "response.completed", "response": {"usage": None}}]
+        return httpx2.Response(200, headers={"content-type": "text/event-stream"},
+                               text="".join("data: " + json.dumps(event) + "\n\n" for event in events))
+
+    async def test_single_step_with_quote_and_optional_title(self):
+        self.body = {"question": "1/2 + 1/3을 어떻게 풀어야 할지 모르겠어.", "mode": "힌트"}
+        hint = "분모가 다르면 같은 크기의 조각끼리 더하도록 통분해요. 2와 3의 공배수 하나를 찾아볼까요?"
+        for quote, title in [("1/2 + 1/3", "분수의 덧셈과 통분"), (" ", ""), ("1/2 + 1/3", None)]:
+            with self.subTest(quote=quote, title=title), self.assertLogs("uvicorn.error") as logs:
+                events = await self.sdk_response(lambda _: self.generation_result(hint),
+                    lambda _: self.review_result("step", quote=quote, title=title))
+                done = {"type": "done", **({"studyTitle": title} if title else {})}
+                self.assertEqual(events, [{"type": "delta", "text": hint}, done])
+                self.assertNotIn("review_withheld", str(logs.output))
+
+    async def test_withheld_logs_only_fixed_reason_codes(self):
+        question = "비공개 질문 1/2 + 1/3을 어떻게 풀까요?"
+        self.body = {"question": question, "mode": "힌트"}
+        draft = "비공개 초안: 최종 답은 5/6이에요."
+        for candidate, decision, fields, code in [
+            (draft, "step", {"reason": "answer_leak"}, "decision_reason_mismatch"),
+            (draft, "block", {}, "replacement_missing"),
+            (draft, "block", {"replacement": draft}, "replacement_unchanged"),
+            (draft, "block", {"reason": "unsafe", "replacement": "비공개 대체 힌트"}, "unsafe"),
+            (draft, "confirm", {"quote": "5/6"}, "confirm_quote_not_found"),
+            (draft, "step", {"reason": "비공개 비정상 필드"}, "invalid_verdict"),
+            (" ", "step", {}, "empty_draft"),
+        ]:
+            with self.subTest(code=code), self.assertLogs("uvicorn.error") as logs:
+                events = await self.sdk_response(lambda _: self.generation_result(candidate),
+                    lambda _: self.review_result(decision, title="비공개 제목", **fields))
+                self.assertEqual([e["type"] for e in events], ["error"])
+                output = "\n".join(logs.output)
+                self.assertIn("status=review_withheld", output)
+                self.assertIn("code=" + code, output)
+                for private in (question, draft, "비공개 대체 힌트", "비공개 제목", "비공개 비정상 필드", "test-only"):
+                    self.assertNotIn(private, output)
 
     @staticmethod
     def photo():

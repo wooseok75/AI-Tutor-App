@@ -2,7 +2,7 @@
 import logging
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, ValidationError, model_validator
 
 VERSION = "one-step-review-v1"
 logger = logging.getLogger("uvicorn.error")
@@ -32,10 +32,23 @@ class Verdict(BaseModel):
     reason: Literal["single_step", "student_answer", "answer_leak", "too_many_steps",
                     "unsupported", "unsafe", "other"]
 
+    @model_validator(mode="before")
+    @classmethod
+    def fill_missing_title(cls, data):
+        # 요청 스키마에서는 제목을 요구하되, 응답에 생략된 제목은 표시하지 않는다.
+        if isinstance(data, dict) and "study_title" not in data:
+            return {**data, "study_title": ""}
+        return data
+
 
 async def reviewed_answer(client, model, turns, draft, student_text, request_id):
-    if not draft.strip():
+    def withhold(code):
+        # 판정 코드와 요청 ID만 기록한다. 원문이나 Pydantic 예외는 기록하지 않는다.
+        logger.info("coach_review request=%s outcome=withheld code=%s", request_id, code)
         return None
+
+    if not draft.strip():
+        return withhold("empty_draft")
     response = await client.responses.create(
         model=model, instructions=REVIEW, store=False, max_output_tokens=256,
         input=[*turns, {"role": "assistant", "content": draft}],
@@ -43,21 +56,40 @@ async def reviewed_answer(client, model, turns, draft, student_text, request_id)
                          "schema": Verdict.model_json_schema()}},
     )
     usage = response.usage
-    logging.getLogger("uvicorn.error").info(
+    logger.info(
         "coach_review request=%s status=%s input_tokens=%s output_tokens=%s",
         request_id, response.status, getattr(usage, "input_tokens", None), getattr(usage, "output_tokens", None))
     if response.status != "completed":
-        return None
-    verdict = Verdict.model_validate_json(response.output_text)
+        return withhold("review_incomplete")
+    try:
+        verdict = Verdict.model_validate_json(response.output_text)
+    except ValidationError:
+        return withhold("invalid_verdict")
     logger.info("coach_review request=%s decision=%s reason=%s",
                 request_id, verdict.decision, verdict.reason)
-    if verdict.decision == "confirm":
-        quote = verdict.student_quote.strip()
-        return (draft, verdict.study_title) if quote and quote in student_text else None
-    if verdict.decision == "step" and not verdict.student_quote:
+    if verdict.reason == "unsafe":
+        return withhold("unsafe")
+    if verdict.decision == "step":
+        if verdict.reason != "single_step":
+            return withhold("decision_reason_mismatch")
+        # 학생 인용문은 정답 확인에만 사용한다. 단일 단계 판정에서 인용문은 공개하지 않는다.
         return draft, verdict.study_title
+    if verdict.decision == "confirm":
+        if verdict.reason != "student_answer":
+            return withhold("decision_reason_mismatch")
+        quote = verdict.student_quote.strip()
+        if not quote:
+            return withhold("confirm_quote_missing")
+        if quote not in student_text:
+            return withhold("confirm_quote_not_found")
+        return draft, verdict.study_title
+    if verdict.reason in ("single_step", "student_answer"):
+        return withhold("decision_reason_mismatch")
+    if verdict.student_quote:
+        return withhold("block_unexpected_quote")
     replacement = verdict.replacement.strip()
-    if (verdict.decision == "block" and not verdict.student_quote and verdict.reason != "unsafe"
-            and replacement and replacement != draft.strip()):
-        return replacement, verdict.study_title
-    return None
+    if not replacement:
+        return withhold("replacement_missing")
+    if replacement == draft.strip():
+        return withhold("replacement_unchanged")
+    return replacement, verdict.study_title
