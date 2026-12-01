@@ -7,7 +7,7 @@ import type { ChatState } from '../features/useChat';
 import type { Message } from '../features/mockTutor';
 import { restore, type Summary } from '../history/store';
 import { analyzeNote } from './detail';
-import { conceptCards, studyGroups, studyLabel, noteContext, noteSummary, revision, verified, type WeakConcept, type ReviewState, type Note, type Passage } from './model';
+import { conceptCards, conceptLesson, studyGroups, studyLabel, noteContext, noteSummary, questionTitle, revision, verified, type WeakConcept, type ReviewState, type Note, type Passage } from './model';
 import * as store from './store';
 import { Practice } from '../practice/Practice';
 import { sets } from '../practice/store';
@@ -43,12 +43,13 @@ export function Notebook({chat,id,open,close,resume,tutor,practiceList,manageSes
   tutor:TutorEntry;practiceList:boolean;manageSessions():void;
 }) {
   const [query,setQuery]=useState('');
+  const rows=useMemo(()=>{
   const notesBySession=new Map<string,Note[]>();
   for (const note of chat.notes) {
     const group=notesBySession.get(note.session)??[];
     group.push(note);notesBySession.set(note.session,group);
   }
-  const rows=chat.items.flatMap(session=>{
+  return chat.items.flatMap(session=>{
     const notes=notesBySession.get(session.id)??[];
     try {
       const {messages,analyses}=restore(session.id);
@@ -58,12 +59,13 @@ export function Notebook({chat,id,open,close,resume,tutor,practiceList,manageSes
         if (note?.archived) return [];
         const summary=noteSummary({question:m.id},session,messages,analyses);
         const [card]=conceptCards(verified(messages,noteContext({question:m.id},messages,analyses).analyses));
-        return [{note,session:summary,question:m.id,date:m.created??session.updated,
-          title:note?.title || (m.id===first && session.title!==m.text.trim().slice(0,80) && session.title!=='사진 문제' ? session.title : summary.title),
+        return [{note,session:summary,question:m.id,date:Math.max(m.created??session.updated,note?.reviewed??0),
+          title:questionTitle(note,session.title,m,m.id===first,summary.title),
           state:note?.state??'복습 중' as ReviewState, weak:card&&!card.understood?card.name:null}];
       });
     } catch { return []; }
   }).sort((a,b)=>b.date-a.date);
+  },[chat.items,chat.notes]);
   const current=rows.find(r=>r.note?.id===id);
   if (current?.note) return <Detail key={current.note.id} note={current.note} session={current.session}
     title={current.title} chat={chat} close={close} resume={resume} tutor={tutor} startPractice={practiceList}/>;
@@ -107,6 +109,7 @@ function ConceptCard({card, messages}: {card: WeakConcept; messages: Message[]})
     <Text accessibilityRole="header" style={s.heading}>{card.name}</Text>
     {example && <Text>내 풀이 · “{example}”</Text>}
     <Text>{card.understood?'이후 풀이에서 이해한 근거가 있었어요.':latest.data.confidence==='잠정적 판단'?'이 풀이에서 보인 어려움':'반복해 확인한 어려움'}{!card.understood && ' · '+lastDifficulty.data.error_type}</Text>
+    {!!lastDifficulty.data.cause && <TutorAnswer text={lastDifficulty.data.cause} streaming={false}/>}
     {card.review.size>0 && <Text>다시 볼 개념 · {[...card.review].join(', ')}</Text>}
     <Button text={`근거 대화 ${showEvidence ? '접기' : '보기'} · ${card.evidence.size}개`}
       selected={showEvidence} press={()=>setShowEvidence(!showEvidence)}/>
@@ -137,6 +140,7 @@ function Detail({note,session,title,chat,close,resume,tutor,startPractice}:{note
   const {messages,analyses,evidenceMessages}=saved;
   const observations=verified(evidenceMessages,analyses);
   const cards=conceptCards(observations);
+  const lessons=cards.map(card=>({name:card.name,text:conceptLesson(card)})).filter(lesson=>lesson.text);
   const first=messages[0], photo=messages.find(m=>m.photo)?.photo;
   const latest=messages.at(-1);
   const fresh=note.revision===revision(messages);
@@ -205,6 +209,10 @@ function Detail({note,session,title,chat,close,resume,tutor,startPractice}:{note
     <Button text={busy?'분석 중…':fresh?'최신 분석이 저장되어 있어요':note.detail?'분석 갱신':'AI 상세 분석'} press={analyze}
       disabled={busy||fresh||!latest||latest.status==='pending'}/>
     </>}
+    <Text accessibilityRole="header" style={s.heading}>관련 핵심 개념</Text>
+    {lessons.length ? lessons.map(lesson=><View key={lesson.name} style={s.card}>
+      <Text style={s.heading}>{lesson.name}</Text><TutorAnswer text={lesson.text} streaming={false}/>
+    </View>) : <Text style={s.description}>아직 이 질문에 저장된 개념 설명이 없어요. 대화에서 풀이를 이어가 보세요.</Text>}
     <View style={s.practiceCard}><Text style={s.heading}>관련 기본 연습 문제</Text>
     <Text style={s.description}>선택한 질문과 핵심 개념을 바탕으로 기본 문제 두 개를 연습해요.</Text>
     <Button text={busy?'처리 중…':'유사 문제 2개 풀기'} selected disabled={busy} press={openPractice}/></View>

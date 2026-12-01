@@ -40,6 +40,16 @@ class PracticeTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual((await self.client.post("/practice/generate",json=self.context)).status_code,428)
             self.assertEqual((await self.client.post("/practice/grade",json={})).status_code,428)
 
+    async def test_two_basic_problems_for_review(self):
+        context = self.context | {"basic_only": True, "weaknesses": [{"name": "통분"}]}
+        response = await self.client.post("/practice/generate", json=context)
+        self.assertEqual(response.status_code, 200)
+        problems = response.json()["problems"]
+        self.assertEqual([p["difficulty"] for p in problems], ["기본", "기본"])
+        self.assertTrue(all(p["concept"] == "통분" for p in problems))
+        grade = await self.client.post("/practice/grade", json={"problem": problems[0], "response": problems[0]["solution"]})
+        self.assertEqual(grade.json()["status"], "정답")
+
     def test_rejects_invalid_generated_pairs(self):
         problems = json.loads(practice.examples.read_text(encoding="utf8"))[0]
         ctx = practice.Context(**self.context)

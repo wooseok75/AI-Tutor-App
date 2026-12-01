@@ -96,6 +96,7 @@ async def generate(q: Question, provider: str):
     request_id = uuid4().hex
     status = "cancelled"
     tokens_in = tokens_out = None
+    study_title = ""
     try:
         if provider == "mock":
             tokens_in = tokens_out = 0
@@ -157,10 +158,12 @@ async def generate(q: Question, provider: str):
                         status = "review_withheld"
                         yield line("error", message="문제에 맞는 힌트를 확인하지 못했어요. 다시 시도해 주세요.")
                         return
-                    yield line("delta", text=reviewed)
+                    answer, study_title = reviewed
+                    yield line("delta", text=answer)
         status = "completed"
         suggest = q.mode == "힌트" and attempted(q.question)
-        yield line("done", **({"analysisSuggested": True} if suggest else {}))
+        yield line("done", **({"analysisSuggested": True} if suggest else {}),
+                   **({"studyTitle": study_title} if study_title else {}))
     except (TimeoutError, openai.APITimeoutError):
         status = "timeout"
         yield line("error", message="응답 시간이 초과됐어요. 다시 시도해 주세요.")

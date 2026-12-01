@@ -70,10 +70,12 @@ try {
   if (process.env.TUTOR_MOBILE_VIEW==='1') {
     await command('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:2,mobile:true});
     await command('Emulation.setTouchEmulationEnabled',{enabled:true});
-  }
+  } else await command('Emulation.setDeviceMetricsOverride',{width:1280,height:900,deviceScaleFactor:1,mobile:false});
   await command('Page.navigate',{url:origin});
   await text(/힌트 모드/);
   assert.equal(await evaluate('crossOriginIsolated'),true);
+  const sidebar=await evaluate(`(()=>{const tabs=document.querySelectorAll('[role="tab"]');return tabs[0].getBoundingClientRect().left===tabs[1].getBoundingClientRect().left})()`);
+  assert.equal(sidebar,process.env.TUTOR_MOBILE_VIEW!=='1');
   const click=(label)=>evaluate('Array.from(document.querySelectorAll("[role=button],[role=tab],button")).find(el => el.textContent.includes('+JSON.stringify(label)+'))?.click()');
   assert.equal(await evaluate("document.body.innerText.includes('음성으로 질문하기')"),false);
   await evaluate(`document.querySelector('[aria-label="힌트 모드로 시작"]').click()`);
@@ -95,7 +97,7 @@ try {
   await enter();
   // RN Web에서 Enter 뒤 예정된 포커스 해제가 다음 입력으로 넘어가지 않게 기다린다.
   await wait(80);
-  assert.equal(await evaluate("document.body.innerText.includes('오답노트에 저장')"),false);
+  assert.equal(await evaluate(`!!document.querySelector('[aria-label="질문 1 복습 예정"]')`),false);
   await click('수식 예시 입력');
   assert.equal(await evaluate('document.querySelector('+JSON.stringify(input)+').value'),'수식 예시');
   await focus();
@@ -105,12 +107,12 @@ try {
     assert.equal(await evaluate('document.querySelector('+JSON.stringify(input)+').dispatchEvent(new KeyboardEvent("keydown",'+
       JSON.stringify({key:'Enter',bubbles:true,cancelable:true,...event})+'))'),true);
   }
-  assert.equal(await evaluate("document.body.innerText.includes('오답노트에 저장')"),false);
+  assert.equal(await evaluate(`!!document.querySelector('[aria-label="질문 1 복습 예정"]')`),false);
   assert.equal(await evaluate('document.activeElement?.getAttribute("aria-label")'),'질문 입력');
   assert.equal(await evaluate('document.querySelector(\'[aria-label="질문 전송"]\').getAttribute("aria-disabled")'),null);
   await enter();
   await enter();
-  await text(/오답노트에 저장/);
+  await text(/복습 예정/);
   for(let i=0;i<120&&!await evaluate('!!document.querySelector("iframe")?.contentDocument?.querySelector("math")');i++) await wait(100);
   assert.equal(await evaluate('!!document.querySelector("iframe")?.contentDocument?.querySelector("math")'),true);
   await text(/답변 다시 생성/);
@@ -162,34 +164,61 @@ try {
   await imageWidth(62);
   await focus();
   await enter();
-  await text(/오답노트에 저장/);
+  await text(/복습 예정/);
   assert.equal(await evaluate(`!!document.querySelector('[aria-label="음성 질문 녹음"]')`),false);
   await text(/답변 다시 생성/);
-  await click('오답노트에 저장');
-  await text(/저장됨 · 오답노트 열기/);
+  await pressLabel('질문 1 학습 완료');
+  await text(/학습 완료 · 기록 열기/);
   await command('Page.reload');
   await text(/사진 문제/);
   await click('사진 문제');
-  await text(/저장됨 · 오답노트 열기/);
+  await text(/학습 완료 · 기록 열기/);
   await imageWidth(62);
   await focus();
   await command('Input.insertText',{text:'1/2+1/3=2/5'});
   await enter();
   await text(/1\/2\+1\/3=2\/5/);
   await text(/답변 다시 생성/);
-  await pressLabel('질문 2 오답노트에 저장');
-  await selectTab('오답노트');
-  await text(/내가 고른 문제만 다시 보기/);
-  assert.ok(await evaluate(`!!document.querySelector('[aria-label="사진 문제 오답노트 열기"]')`));
-  assert.ok(await evaluate(`!!document.querySelector('[aria-label="1/2+1/3=2/5 오답노트 열기"]')`));
-  await pressLabel('1/2+1/3=2/5 오답노트 열기');
+  await pressLabel('질문 2 복습 예정');
+  await selectTab('학습 기록');
+  await text(/복습 예정 · 1/);
+  assert.ok(await evaluate(`!!document.querySelector('[aria-label="사진 문제 학습 기록 열기"]')`));
+  assert.ok(await evaluate(`!!document.querySelector('[aria-label="분수의 덧셈과 통분 학습 기록 열기"]')`));
+  await selectTab('홈');
+  await click('연습 문제 열기');
+  await text(/복습 예정에서 문제를 골라/);
+  await pressLabel('분수의 덧셈과 통분 학습 기록 열기');
+  await text(/취약점 및 막힌 원인/);
+  await text(/관련 핵심 개념/);
+  const reason=()=>evaluate(`Array.from(document.querySelectorAll("iframe")).some(f=>f.contentDocument?.body.innerText.includes('분모가 다른 상태'))`);
+  for(let i=0;i<40&&!await reason();i++) await wait(100);
+  assert.ok(await reason());
   await click('유사 문제 2개 풀기');
-  await text(/문제 1 \/ 2.*모의 연습/);
-  await click('‹ 오답노트');
-  await click('‹ 목록');
+  await text(/문제 1 \/ 2 · 기본.*모의 연습/);
+  await evaluate(`document.querySelector('[aria-label="연습 답안"]').focus()`);
+  await command('Input.insertText',{text:'3/4'});
+  await click('답안 제출');
+  await text(/정답/);
+  await click('다음 문제');
+  await text(/문제 2 \/ 2 · 기본.*모의 연습/);
+  await pressLabel('12');
+  await click('답안 제출');
+  await text(/정답/);
+  await click('‹ 학습 기록');
+  await click('제목 수정');
+  await evaluate(`(()=>{const input=document.querySelector('[aria-label="문제 제목"]');input.focus();input.select()})()`);
+  await command('Input.insertText',{text:'내 분수 복습'});
+  await click('제목 저장');
+  await text(/내 분수 복습/);
+  await click('학습 완료');
+  await command('Page.reload');
+  await text(/힌트 모드/);
+  await selectTab('학습 기록');
+  await text(/학습 완료 · 2/);
+  await text(/내 분수 복습/);
   await evaluate('window.confirm=()=>true');
-  await pressLabel('1/2+1/3=2/5 오답노트 삭제');
-  assert.equal(await evaluate(`!!document.querySelector('[aria-label="1/2+1/3=2/5 오답노트 열기"]')`),false);
+  await pressLabel('내 분수 복습 학습 기록 삭제');
+  assert.equal(await evaluate(`!!document.querySelector('[aria-label="내 분수 복습 학습 기록 열기"]')`),false);
   await click('마이페이지');
   if(process.env.TUTOR_EXPECT_CONNECTED==='1'){
     await text(/체험 코드를 입력하면/);
@@ -233,13 +262,19 @@ try {
   }
   await click('PIN 등록');
   await text(/설정을 저장했어요/);
+  await click('풀이 모드 잠금');
+  await evaluate(`document.querySelector('[aria-label="현재 PIN"]').focus()`);
+  await command('Input.insertText',{text:'482639'});
+  await click('풀이 모드 잠금');
+  await text(/풀이 모드가 잠겨 있어요/);
   await command('Page.reload');
   await text(/힌트 모드/);
+  assert.equal(await evaluate(`document.querySelector('[aria-label="풀이 모드로 시작"]').getAttribute('aria-disabled')`),'true');
   await click('마이페이지');
   await click('학부모 설정');
   await text(/PIN 변경/);
   assert.equal(await evaluate("localStorage.getItem('ai-tutor.parental.v1').includes('482639')"),false);
-  console.log('사진·오답노트·PIN 복원과 체험 설정 확인');
+  console.log('사진·학습 상태·PIN 복원과 체험 설정 확인');
   console.log('수식·기록 복원, 파일 선택·드롭·붙여넣기·미리보기·교체·삭제·모의 이미지 전송 확인');
 }finally{
   socket?.close();

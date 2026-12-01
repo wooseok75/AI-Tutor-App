@@ -95,7 +95,7 @@ export function useChat() {
     setAnalyses({});
   }
   // 완료된 답변 ID에만 결과를 연결하므로 늦게 도착한 분석이 다른 턴을 덮어쓰지 않는다.
-  async function analyzeTurn(turns: LearningTurn[], paid: boolean) {
+  async function analyzeTurn(turns: LearningTurn[], paid: boolean, title:string) {
     const id = session.current ||= randomUUID();
     const answerId = turns[turns.length - 1].id;
     const job = new AbortController();
@@ -107,7 +107,7 @@ export function useChat() {
     try { result = await fetchAnalysis(id, turns, paid, job.signal); }
     catch { /* 분석 실패는 판단 보류로 처리한다. */ }
     finally { clearTimeout(timer); jobs.current.delete(job); if(analysisJobs.current.get(key)===job) analysisJobs.current.delete(key); }
-    if (!job.signal.aborted) recordAnalysis(id,answerId,result);
+    if (!job.signal.aborted) recordAnalysis(id,answerId,{...result,study_title:title||result.study_title});
   }
   const sequence = useRef(0);
   // 설정을 읽기 전과 잠금 중에는 메뉴·전송·재시도가 같은 권한을 사용한다.
@@ -195,6 +195,7 @@ export function useChat() {
     let checkpoint = Date.now();
     let analysisAllowed = false;
     let paid = false;
+    let title = '';
     function append(chunk: string) {
       if (active.current !== controller) return;
       answer += chunk;
@@ -231,6 +232,7 @@ export function useChat() {
         const outcome = await streamChat(request.body, controller.signal, append, msg => { if (active.current === controller) setPhase(msg); });
         analysisAllowed = outcome.analyze;
         paid = outcome.paid;
+        title = outcome.title??'';
       }
       if (active.current !== controller) return;
       if (request.previous && !answer.trim()) throw Error('재생성된 답변이 비어 있어요.');
@@ -256,8 +258,11 @@ export function useChat() {
         const turns = history.current.map(({ id, role, content }) => ({ id, role, content }));
         if (request.offline || !analysisAllowed) {
           const result = request.offline ? practiceAnalysis(turns) : undecided();
-          recordAnalysis(request.session,request.answerId,result);
-        } else void analyzeTurn(turns, paid);
+          recordAnalysis(request.session,request.answerId,title?{...result,study_title:title}:result);
+        } else {
+          if (title) recordAnalysis(request.session,request.answerId,{...undecided(),study_title:title});
+          void analyzeTurn(turns, paid,title);
+        }
       }
     } catch (e) {
       if (active.current !== controller) return;

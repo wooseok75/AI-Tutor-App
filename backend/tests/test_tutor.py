@@ -64,8 +64,9 @@ class TutorTests(unittest.IsolatedAsyncioTestCase):
         return [json.loads(line) for line in response.text.splitlines()]
 
     @staticmethod
-    def review_result(decision, quote="", replacement=""):
+    def review_result(decision, quote="", replacement="", title=""):
         verdict = json.dumps({"decision": decision, "student_quote": quote, "replacement": replacement,
+                              "study_title": title,
                               "reason": {"step": "single_step", "confirm": "student_answer", "block": "answer_leak"}[decision]})
         return httpx2.Response(200, json={"status":"completed", "output":[{"type":"message",
             "role":"assistant", "content":[{"type":"output_text","text":verdict,"annotations":[]}]}]})
@@ -107,8 +108,9 @@ class TutorTests(unittest.IsolatedAsyncioTestCase):
                     text='data: {"type":"response.output_text.delta","delta":"Pick one condition from the graph."}\n\n'
                          'data: {"type":"response.completed","response":{"usage":{"input_tokens":95,"output_tokens":10}}}\n\n')
             with patch.dict("os.environ", {"OPENAI_VISION_MODEL": "test-vision"}), self.assertLogs("uvicorn.error") as logs:
-                events = await self.sdk_response(handler)
+                events = await self.sdk_response(handler,lambda _: self.review_result("step",title="그래프의 교점과 함수의 관계"))
             self.assertEqual(events[-1]["type"], "done")
+            self.assertEqual(events[-1]["studyTitle"], "그래프의 교점과 함수의 관계")
             self.assertIn("input_tokens=95 output_tokens=10", logs.output[-1])
             self.assertNotIn(photo, str(logs.output))
         response = await self.client.post("/chat", json={"mode": "풀이", "image": photo})

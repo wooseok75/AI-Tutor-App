@@ -25,7 +25,7 @@ test('사진과 개념 질문은 출발점을 확인하고 개념 질문만으�
   assert.match(replyTo('', false, '힌트', [], true), /어디까지/);
   const conversation = dialogue('통분이 뭐야?');
   assert.match(conversation.at(-1).content, /3\/6/);
-  assert.deepEqual(practiceAnalysis(conversation), undecided());
+  assert.deepEqual(practiceAnalysis(conversation), {...undecided(),study_title:'분수의 덧셈과 통분'});
 });
 test('학생의 중간 식, 첫 오류와 해결에 따라 같은 문제에서 답변이 달라진다', () => {
   const stages = dialogue(sampleQuestion, '2x=14', '2x=8', 'x=4');

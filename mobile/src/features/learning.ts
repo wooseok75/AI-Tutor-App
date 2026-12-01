@@ -6,6 +6,8 @@ export type LearningAnalysis = {
   error_type: typeof errorTypes[number]; evidence: { message_id: number; quote: string }[];
   confidence: '근거 부족' | '잠정적 판단' | '충분한 근거';
   state: '탐색' | '시도 중' | '복습 중' | '해결'; review: string[]; solved: boolean;
+  study_title?: string; cause?: string; concept_review?: string;
+  problem_message_id?: number;
 };
 export function undecided(): LearningAnalysis {
   return { subject: '', unit: '', core: [], understood: [], suspected: [], evidence: [], review: [],
@@ -20,7 +22,19 @@ export function readAnalysis(data: unknown): LearningAnalysis {
     || !['탐색', '시도 중', '복습 중', '해결'].includes(a.state)
     || ![a.core, a.understood, a.suspected, a.review].every(v => Array.isArray(v) && v.every(x => typeof x === 'string'))
     || !Array.isArray(a.evidence) || !a.evidence.every(e => e && Number.isInteger(e.message_id) && typeof e.quote === 'string')) return undecided();
-  return a;
+  const clean={...a};
+  if ('study_title' in a) clean.study_title=studyTitle(a.study_title);
+  if ('cause' in a) clean.cause=typeof a.cause==='string'?a.cause.trim().slice(0,300):'';
+  if ('concept_review' in a) clean.concept_review=typeof a.concept_review==='string'?a.concept_review.trim().slice(0,850):'';
+  if ('problem_message_id' in a) clean.problem_message_id=Number.isSafeInteger(a.problem_message_id)&&a.problem_message_id!>0?a.problem_message_id:0;
+  return clean;
+}
+
+// 제목에는 문장, 식, 수치 답안을 저장하지 않는다.
+export function studyTitle(value:unknown) {
+  if(typeof value!=='string') return '';
+  const title=value.trim();
+  return /^[가-힣A-Za-z ]{5,35}$/.test(title) && /[가-힣]/.test(title) && !/정답|안녕|모르겠/.test(title) ? title : '';
 }
 
 // 기기 내 시연에는 정해진 예시만 분석한다.
@@ -28,10 +42,14 @@ export function practiceAnalysis(turns: LearningTurn[]): LearningAnalysis {
   const a = undecided();
   const last = turns.at(-2);
   if (!last) return a;
+  if (/통분|분수의?\s*덧셈|\d\s*\/\s*\d\s*\+\s*\d\s*\//.test(last.content)) a.study_title='분수의 덧셈과 통분';
+  if (/분배|일차식/.test(last.content)) a.study_title='일차식의 전개와 분배법칙';
   const fraction = (t: LearningTurn) => t.role === 'user' && t.content.replace(/\s/g, '') === '1/2+1/3=2/5';
   if (fraction(last)) {
     const evidence = turns.filter(fraction).map(t => ({ message_id: t.id, quote: t.content }));
     return { ...a, subject: '수학', unit: '분수의 덧셈', core: ['통분'], suspected: ['통분'], review: ['통분'],
+      cause:'분모가 다른 상태에서 분자와 분모를 각각 더한 풀이가 보여요.',
+      problem_message_id:turns.slice(0,-2).reverse().find(t=>t.role==='user' && /1\/2\+1\/3/.test(t.content.replace(/\s/g,'')) && !t.content.includes('='))?.id??0,
       error_type: '기본 개념 이해 부족', state: '복습 중', confidence: evidence.length > 1 ? '충분한 근거' : '잠정적 판단', evidence };
   }
   const text = last.content.replace(/\s/g, '');

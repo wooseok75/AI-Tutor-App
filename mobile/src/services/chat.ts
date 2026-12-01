@@ -1,7 +1,7 @@
 import { approveTutor, tutorApproved } from './tutorConsent';
 import { fetch } from './transport';
 import type { Mode } from '../features/mockTutor';
-import { readAnalysis, type LearningTurn } from '../features/learning';
+import { readAnalysis, studyTitle, type LearningTurn } from '../features/learning';
 
 export type Turn = LearningTurn & { image?: string };
 export type Question = { question: string; mode: Mode; history: Turn[]; image?: string };
@@ -51,12 +51,12 @@ export async function streamChat(question: Question, signal: AbortSignal, delta:
     while (true) {
       const { done, value } = await reader.read();
       if (done) throw new Error('답변 연결이 중단됐어요.');
-      buffer += decoder.decode(value);
+      buffer += decoder.decode(value,{stream:true});
       const lines = buffer.split('\n');
       buffer = lines.pop() ?? '';
       for (const line of lines) {
         const event = JSON.parse(line);
-        if (event.type === 'done') return { analyze: event.analysisSuggested === true, paid };
+        if (event.type === 'done') return { analyze: event.analysisSuggested === true, paid, title:studyTitle(event.studyTitle) };
         if (event.type === 'error') throw new Error(event.message);
         if (event.type === 'delta') delta(event.text);
       }

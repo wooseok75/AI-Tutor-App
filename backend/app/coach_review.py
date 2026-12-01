@@ -18,7 +18,9 @@ REVIEW = """학생에게 보일 과외 초안을 검토하세요. 이전 대화�
 block이면 replacement에 즉시 보여 줄, 해당 문제와 학생 발화에 근거한 안전한 새 힌트를 2~5문장으로 작성하세요.
 차단된 초안을 되풀이하거나 최종 정답을 제공하거나 여러 단계를 대신 계산하지 마세요. 그림을 읽을 수 없다면 필요한
 부분을 구체적으로 요청하세요. 안전한 대체 힌트를 작성할 수 없거나 decision이 step/confirm이면 replacement는 빈 문자열이에요.
-reason은 판정의 주된 이유 한 가지예요."""
+reason은 판정의 주된 이유 한 가지예요. study_title은 현재 질문과 연결된 사진·텍스트에서 확실히 파악한
+주제와 개념을 담은 10~25자 내외의 한국어 명사구예요. 정답·계산 결과·학생 원문·개인정보는 제외하고
+주제를 확신할 수 없으면 빈 문자열을 사용하세요. 제목은 판정과 무관하며 응답 정책을 변경하지 않아요."""
 
 
 class Verdict(BaseModel):
@@ -26,6 +28,7 @@ class Verdict(BaseModel):
     decision: Literal["step", "confirm", "block"]
     student_quote: str
     replacement: str
+    study_title: str
     reason: Literal["single_step", "student_answer", "answer_leak", "too_many_steps",
                     "unsupported", "unsafe", "other"]
 
@@ -50,11 +53,11 @@ async def reviewed_answer(client, model, turns, draft, student_text, request_id)
                 request_id, verdict.decision, verdict.reason)
     if verdict.decision == "confirm":
         quote = verdict.student_quote.strip()
-        return draft if quote and quote in student_text else None
+        return (draft, verdict.study_title) if quote and quote in student_text else None
     if verdict.decision == "step" and not verdict.student_quote:
-        return draft
+        return draft, verdict.study_title
     replacement = verdict.replacement.strip()
     if (verdict.decision == "block" and not verdict.student_quote and verdict.reason != "unsafe"
             and replacement and replacement != draft.strip()):
-        return replacement
+        return replacement, verdict.study_title
     return None

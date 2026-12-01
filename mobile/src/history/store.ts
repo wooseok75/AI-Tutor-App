@@ -122,18 +122,17 @@ export function replaceReply(session:string,id:number,previous:string,text:strin
     const result=d.runSync("UPDATE messages SET text=?,mode=? WHERE session=? AND id=? AND role='tutor' AND status='complete' AND text=? AND id=(SELECT MAX(id) FROM messages WHERE session=?)",
       text,mode,session,id,previous,session);
     if(!result.changes) throw Error('학습 기록이 바뀌었어요. 기록을 다시 열어 주세요.');
+    d.runSync(`UPDATE wrong_notes SET detail=NULL,revision=NULL,basis=NULL WHERE session=? AND
+      (question=? OR question=(SELECT json_extract(data,'$.problem_message_id') FROM learning_analyses WHERE session=? AND answer=?))`,session,id-1,session,id);
     d.runSync('DELETE FROM learning_analyses WHERE session=? AND answer=?',session,id);
-    d.runSync('UPDATE wrong_notes SET detail=NULL,revision=NULL,basis=NULL WHERE session=? AND question=?',session,id-1);
     d.runSync('UPDATE learning_sessions SET updated=? WHERE id=?',Date.now(),session);
   });
 }
 export function saveAnalysis(session:string,id:number,value:LearningAnalysis) {
   db().withTransactionSync(() => {
     // 삭제 직전에 시작한 분석이 늦게 도착해도 기록을 다시 만들지 않는다.
-    const result = db().runSync(`INSERT OR REPLACE INTO learning_analyses
+    db().runSync(`INSERT OR REPLACE INTO learning_analyses
       SELECT session,id,? FROM messages WHERE session=? AND id=? AND status='complete'`,JSON.stringify(value),session,id);
-    if (!result.changes) return;
-    if (value.solved) db().runSync('UPDATE learning_sessions SET solved=1 WHERE id=?',session);
   });
 }
 export function restore(session:string) {

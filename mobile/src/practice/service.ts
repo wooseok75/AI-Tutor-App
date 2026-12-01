@@ -68,14 +68,16 @@ export function generate(note:Note,session:Summary,offline:boolean,fail:boolean)
     if (!first.photo && /^(?:(?:이거|이 문제|사진|모르겠|어떻게|도와|왜)[\s?!？]*|왜[\s?!？]*그래[요?!？]*)$/.test(first.text.trim()))
       throw Error('선택한 질문만으로 원본 문제를 특정하기 어려워요. 문제 내용이나 사진이 있는 질문을 저장해 주세요.');
     const previous=read('연습 기록','기존 연습 기록을 읽지 못했어요.',()=>store.previousBodies(note.id));
-    const observations=verified(original,analyses).filter(a=>original.some(m=>m.id===a.answer));
+    const allowedIds=new Set(original.filter(m=>m.role==='user').map(m=>m.id));
+    const observations=verified(saved.messages,analyses).map(a=>({...a,evidence:a.evidence.filter(e=>allowedIds.has(e.message_id))}))
+      .filter(a=>a.evidence.length);
     const attempts=original.filter(m=>m.role==='user' && m.text.trim())
       .slice(-5).map(m=>({id:m.id,text:m.text.slice(0,350)}));
-    const concepts=[...new Set(observations.flatMap(a=>a.data.core))].slice(0,16);
+    const concepts=[...new Set(Object.values(analyses).flatMap(a=>a.core))].slice(0,16);
     const weaknesses=conceptCards(observations).slice(0,8).map(c=>({name:c.name,errors:[...c.errors],
       confidence:c.latest.data.confidence,state:c.latest.data.state,understood:c.understood,
       review:[...c.review].slice(0,6),evidence:[...c.evidence].slice(-3).map(([id,quote])=>({id,quote:quote.slice(0,350)}))}));
-    const context={question:first.text.slice(0,4000),subject:analyses[first.id+1]?.subject??'',unit:analyses[first.id+1]?.unit??'',attempts,concepts,weaknesses,previous};
+    const context={question:first.text.slice(0,4000),subject:analyses[first.id+1]?.subject??'',unit:analyses[first.id+1]?.unit??'',attempts,concepts,weaknesses,previous,basic_only:true};
     let mock=offline||messages.some(m=>m.offline)?1:0;
     let problems:Problem[];
     if(mock){
@@ -84,14 +86,14 @@ export function generate(note:Note,session:Summary,offline:boolean,fail:boolean)
       const topic=/통분|분수|\d\/\d/.test(text)?'통분':/분배|일차식/.test(text)?'분배법칙':'';
       const pair=examples.find(pair=>pair[0].concept===topic && pair.every(p=>!previous.includes(p.body)));
       if(!pair) throw Error('이 원본에 사용할 새 모의 문제가 없어요. 분수 또는 분배법칙 문제로 연습해 주세요.');
-      problems=pair.map(p=>({...p,id:randomUUID()} as Problem));
+      problems=pair.map(p=>({...p,difficulty:'기본',id:randomUUID()} as Problem));
     } else {
       const image=source?.photo?read('사진 변환','원본 사진을 읽지 못했어요. 저장된 사진을 확인해 주세요.',()=>photoPixels(source.photo!)):null;
       const result=await call<{problems:Problem[]}>('generate',{...context,image},false,requestId);
       problems=result.data?.problems; mock=result.mock?2:0;
-      if(!Array.isArray(problems) || problems.length!==2 || problems.some((p,i)=>!p ||
+      if(!Array.isArray(problems) || problems.length!==2 || problems.some(p=>!p ||
         !['id','title','body','concept','answer','solution','rubric','explanation','unit_suffix'].every(k=>typeof p[k as keyof Problem]==='string') ||
-        !['객관식','단답형','서술형'].includes(p.kind) || p.difficulty!==['기본','응용'][i] ||
+        !['객관식','단답형','서술형'].includes(p.kind) || p.difficulty!=='기본' ||
         ![p.choices,p.aliases].every(list=>Array.isArray(list)&&list.every(v=>typeof v==='string'))))
         throw failure('응답 검증','문제 형식을 확인하지 못했어요. 다시 시도해 주세요.');
     }

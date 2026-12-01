@@ -229,7 +229,7 @@ test('서버 모의 생성·채점의 중복과 손상된 응답은 저장하지
   const note=notes.listNotes()[0],summary=repo.summaries()[0],crypto={randomUUID};
   const store=d.moduleWith(repo,'practice/store.ts',{'expo-crypto':crypto});
   const pair=JSON.parse(fs.readFileSync(new URL('../src/practice/examples.json',import.meta.url),'utf8'))[1]
-    .map(p=>({...p,id:randomUUID()}));
+    .map(p=>({...p,id:randomUUID(),difficulty:'기본'}));
   let payload={problems:[{},{}]},requests=0;
   const fetch=async(url,options)=>{
     if(url.endsWith('/config'))return {ok:true,json:async()=>({paid:false})};
@@ -562,6 +562,39 @@ test('한 대화의 여러 질문을 각각 저장하고 중복 저장·검색·
   assert.equal(filterNotes([{note:second,session:summary}],'통분','','',false,'최근 저장순').length,0);
   notes.deleteNote(second.id);assert.equal(repo.restore('multi').messages.length,4);assert.equal(repo.summaries()[0].noteCount,1);
   repo.removeSessions('multi');assert.deepEqual(notes.listNotes(),[]);
+});
+
+test('문제별 학습 상태, 원본에 연결된 풀이 근거, 수동 제목을 재접속 후 복원한다',t=>{
+  const d=device(t);let repo=d.boot(),notes=d.notebook(repo);
+  const photo={uri:'data:image/jpeg;base64,YWJj',width:1,height:1};
+  for (const [id,text] of [[1,''],[3,'1/2+1/3=2/5'],[5,'다른 원본 문제']]) {
+    repo.beginTurn('study',{id,text,inputs:id===1?['image']:['text'],photo:id===1?photo:undefined},'힌트',false);
+    repo.saveReply('study',id+1,'한 단계씩 봐요.','complete','힌트');
+  }
+  repo.saveAnalysis('study',2,{...learning.undecided(),study_title:'분수의 덧셈과 통분'});
+  repo.saveAnalysis('study',4,{...learning.undecided(),problem_message_id:1,suspected:['통분'],cause:'분모를 따로 더했어요.',
+    confidence:'잠정적 판단',error_type:'기본 개념 이해 부족',evidence:[{message_id:3,quote:'1/2+1/3=2/5'}]});
+  const first=notes.saveNote('study',1,'복습 전');
+  assert.equal(notes.saveNote('study',1,'복습 중'),first);
+  const second=notes.saveNote('study',5,'복습 완료');
+  repo=d.boot();notes=d.notebook(repo);
+  const note=notes.listNotes().find(n=>n.id===first),other=notes.listNotes().find(n=>n.id===second);
+  assert.equal(noteModel.studyLabel(note.state),'학습 중');
+  assert.equal(noteModel.studyLabel(other.state),'학습 완료');
+  const {messages,analyses}=repo.restore('study');
+  const scoped=noteModel.noteContext(note,messages,analyses);
+  assert.deepEqual(scoped.messages.map(m=>m.id),[1,2,3,4]);
+  assert.deepEqual(noteModel.noteContext(other,messages,analyses).messages.map(m=>m.id),[5,6]);
+  assert.equal(repo.photoPixels(scoped.messages[0].photo),'YWJj');
+  const [card]=noteModel.conceptCards(verified(messages,scoped.analyses));
+  assert.equal(card.lastDifficulty.data.cause,'분모를 따로 더했어요.');
+  assert.match(noteModel.conceptLesson(card),/공배수/);
+  const summary=repo.summaries()[0], inferred=noteModel.noteSummary(note,summary,messages,analyses);
+  assert.equal(noteModel.questionTitle(note,summary.title,messages[0],true,inferred.title),'분수의 덧셈과 통분');
+  notes.editNote(note.id,'내가 정한 제목','');
+  assert.equal(noteModel.questionTitle(notes.listNotes().find(n=>n.id===first),summary.title,messages[0],true,'새 자동 제목'),
+    '내가 정한 제목');
+  assert.equal(learning.studyTitle('x = 4'),'');
 });
 
 test('v3 노트와 메모·즐겨찾기·연습·제출 기록을 질문별 v4로 손실 없이 이전한다',t=>{

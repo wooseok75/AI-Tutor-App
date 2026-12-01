@@ -19,22 +19,36 @@ export type Source = { id: number; role: 'user' | 'tutor'; text: string };
 export type Packet = { sources: Source[]; evidence: number[]; concepts: string[];
   observations: { ids:number[]; error_type:string; confidence:string }[] };
 
-// 선택한 학생 질문과 바로 뒤의 답변만 사용한다. 다른 문제·사진·분석은 섞지 않는다.
+// 선택한 질문과 원본 ID가 확인된 풀이 시도만 사용한다.
 export function noteContext(note: Pick<Note, 'question'>, messages: Message[], analyses: Record<number, LearningAnalysis>) {
   const id = note.question ?? messages.find(m => m.role === 'user')?.id;
   const question = messages.find(m => m.id === id && m.role === 'user');
-  const selected = question ? messages.filter(m => m.id === question.id || (m.id === question.id + 1 && m.role === 'tutor')) : [];
   const scoped: Record<number, LearningAnalysis> = {};
-  if (question && analyses[question.id + 1]) scoped[question.id + 1] = analyses[question.id + 1];
+  if (!question) return {messages:[], analyses:scoped};
+  const ids=new Set([question.id]);
+  for(const {answer,data,evidence} of verified(messages,analyses)) {
+    if(data.problem_message_id===question.id && answer>question.id+1 &&
+        evidence.some(e=>e.message_id===answer-1) && messages.some(m=>m.id===answer && m.role==='tutor' && m.status==='complete')) {
+      ids.add(answer-1);
+    }
+  }
+  const selected=messages.filter(m=>m.role==='user'?ids.has(m.id):ids.has(m.id-1));
+  for(const m of selected) if(m.role==='tutor' && analyses[m.id]) scoped[m.id]=analyses[m.id];
   return { messages: selected, analyses: scoped };
 }
 
 export function noteSummary(note: Pick<Note,'question'>, session: Summary, messages: Message[], analyses: Record<number, LearningAnalysis>): Summary {
   const scoped = noteContext(note, messages, analyses);
   const first = scoped.messages[0], values = Object.values(scoped.analyses);
-  return { ...session, title: first?.text.trim().slice(0,80) || (first?.photo || first?.missingPhoto ? '사진 문제' : '저장된 문제'),
+  return { ...session, title: values.find(a=>a.study_title)?.study_title || first?.text.trim().slice(0,80) || (first?.photo || first?.missingPhoto ? '사진 문제' : '저장된 문제'),
     thumbnail: first?.photo?.uri ?? null, subject: values.at(-1)?.subject ?? '', unit: values.at(-1)?.unit ?? '',
     concepts: values.flatMap(a => [...a.core, ...a.understood, ...a.suspected, ...a.review]).join(' ') };
+}
+
+export function questionTitle(note:Pick<Note,'title'>|undefined, sessionTitle:string, question:Message,
+  first:boolean, inferred:string) {
+  const initial=question.text.slice(0,48)||'사진 문제';
+  return note?.title || (first && sessionTitle!==initial ? sessionTitle : inferred);
 }
 
 export function revision(messages: Message[]) {
@@ -94,6 +108,23 @@ export function conceptCards(observations: Observation[]) {
   return [...cards.values()];
 }
 export type WeakConcept = ReturnType<typeof conceptCards>[number];
+
+const reviewLessons:Record<string,string>={
+  통분: String.raw`통분은 분수의 크기를 유지하면서 분모를 같게 만드는 일이에요. 분모가 같아야 같은 크기로 나눈 조각끼리 더할 수 있어요.
+
+분모의 공배수를 고르고, 각 분수의 분자와 분모에 같은 수를 곱해 보세요. 예를 들어 $\frac14+\frac12$에서는 $\frac12$를 $\frac24$로 바꿔요.
+
+**흔한 실수** · 분모만 바꾸거나 분모끼리 더하면 원래 조각의 크기가 달라져요.`,
+  분배법칙: String.raw`괄호 바깥의 수를 괄호 안 **각 항**에 곱하는 법칙이에요. 예를 들어 $3(a+2)$를 펼치면 $3a+6$이 돼요.
+
+**흔한 실수** · 첫 항에만 곱하거나 음수를 곱할 때 부호를 빠뜨리지 않도록 해요.`,
+  '등식의 성질': '등식의 양쪽에 같은 수를 더하거나 빼도 등호가 유지돼요. 예를 들어 $y+7=10$에서는 양쪽에서 7을 빼면 $y$를 따로 놓을 수 있어요. 한쪽에만 연산하지 않도록 확인해요.',
+};
+
+export function conceptLesson(card:WeakConcept) {
+  return card.lastDifficulty.data.concept_review ||
+    [card.name,...card.review].map(name=>reviewLessons[name]).find(Boolean) || '';
+}
 
 export function selectPacket(messages: Message[], analyses: Record<number, LearningAnalysis>): Packet {
   const observations = verified(messages, analyses);
