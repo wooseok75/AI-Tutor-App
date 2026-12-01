@@ -175,6 +175,13 @@ try {
   await text(/학습 완료 · 기록 열기/);
   await imageWidth(62);
   await focus();
+  await command('Input.insertText',{text:'1/2+1/3을 어떻게 풀까요?'});
+  await enter();
+  await text(/답변 다시 생성/);
+  const hasHint=()=>evaluate(`Array.from(document.querySelectorAll("iframe")).some(f=>f.contentDocument?.body.innerText.includes('가장 작은 공배수'))`);
+  for(let i=0;i<40&&!await hasHint();i++) await wait(100);
+  assert.ok(await hasHint());
+  await focus();
   await command('Input.insertText',{text:'1/2+1/3=2/5'});
   await enter();
   await text(/1\/2\+1\/3=2\/5/);
@@ -241,6 +248,19 @@ try {
   await click('유사 문제 2개 풀기');
   await text(/문제 2 \/ 2 · 기본/);
   assert.equal(await evaluate(`document.querySelector('${diagram}')?.textContent.includes('C')`),true);
+  await selectTab('홈');
+  await pressLabel('힌트 모드로 시작');
+  await focus();
+  await command('Input.insertText',{text:'통분이 뭐야?'});
+  await enter();
+  await text(/답변 다시 생성/);
+  await pressLabel('질문 1 복습 예정');
+  await pressLabel('질문 1 학습 기록 열기');
+  await click('핵심 개념 설명 요청');
+  const conceptSaved=()=>evaluate(`Array.from(document.querySelectorAll("iframe")).some(f=>f.contentDocument?.body.innerText.includes('분수의 크기를 유지하면서'))`);
+  for(let i=0;i<40&&!await conceptSaved();i++) await wait(100);
+  assert.ok(await conceptSaved());
+  await text(/오답 원인을 판단할 풀이 근거가 부족/);
   await click('마이페이지');
   if(process.env.TUTOR_EXPECT_CONNECTED==='1'){
     await text(/체험 코드를 입력하면/);

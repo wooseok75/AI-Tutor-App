@@ -7,7 +7,7 @@ import type { ChatState } from '../features/useChat';
 import type { Message } from '../features/mockTutor';
 import { restore, type Summary } from '../history/store';
 import { analyzeNote } from './detail';
-import { conceptCards, conceptLesson, studyGroups, studyLabel, noteContext, noteSummary, questionTitle, revision, verified, type WeakConcept, type ReviewState, type Note, type Passage } from './model';
+import { conceptCards, conceptLesson, coreLessons, studyGroups, studyLabel, noteContext, noteSummary, questionTitle, revision, verified, type WeakConcept, type ReviewState, type Note, type Passage } from './model';
 import * as store from './store';
 import { Practice } from '../practice/Practice';
 import { sets } from '../practice/store';
@@ -140,7 +140,10 @@ function Detail({note,session,title,chat,close,resume,tutor,startPractice}:{note
   const {messages,analyses,evidenceMessages}=saved;
   const observations=verified(evidenceMessages,analyses);
   const cards=conceptCards(observations);
-  const lessons=cards.map(card=>({name:card.name,text:conceptLesson(card)})).filter(lesson=>lesson.text);
+  const lessons=coreLessons(analyses);
+  for (const card of cards) {
+    if (!lessons.get(card.name)) lessons.set(card.name,conceptLesson(card));
+  }
   const first=messages[0], photo=messages.find(m=>m.photo)?.photo;
   const latest=messages.at(-1);
   const fresh=note.revision===revision(messages);
@@ -171,6 +174,13 @@ function Detail({note,session,title,chat,close,resume,tutor,startPractice}:{note
     } catch(e) {
       setNotice(e instanceof Error && /[가-힣]/.test(e.message)?e.message:'서버 연결과 저장 공간을 확인해 주세요.');
     } finally {setBusy(false);if(chat.failNext)chat.setFailNext(false);}
+  }
+  async function requestConcepts() {
+    if (busy) return;
+    setBusy(true);setNotice('');
+    try { await chat.requestConcepts(note); }
+    catch(e) { setNotice(e instanceof Error && /[가-힣]/.test(e.message)?e.message:'핵심 개념을 확인하지 못했어요. 다시 시도해 주세요.'); }
+    finally {setBusy(false);}
   }
   if(practice) return <Practice chat={chat} note={note} session={session} close={()=>setPractice(false)} tutor={tutor}/>;
   return <ScrollView contentContainerStyle={s.page} keyboardShouldPersistTaps="handled" automaticallyAdjustKeyboardInsets>
@@ -210,9 +220,13 @@ function Detail({note,session,title,chat,close,resume,tutor,startPractice}:{note
       disabled={busy||fresh||!latest||latest.status==='pending'}/>
     </>}
     <Text accessibilityRole="header" style={s.heading}>관련 핵심 개념</Text>
-    {lessons.length ? lessons.map(lesson=><View key={lesson.name} style={s.card}>
-      <Text style={s.heading}>{lesson.name}</Text><TutorAnswer text={lesson.text} streaming={false}/>
-    </View>) : <Text style={s.description}>아직 이 질문에 저장된 개념 설명이 없어요. 대화에서 풀이를 이어가 보세요.</Text>}
+    {[...lessons].map(([name,text])=><View key={name} style={s.card}>
+      <Text style={s.heading}>{name}</Text>{!!text && <TutorAnswer text={text} streaming={false}/>}
+    </View>)}
+    {![...lessons.values()].some(Boolean) && <>
+      <Text style={s.description}>원본 문제에서 확인할 수 있는 핵심 개념을 설명해 드려요.</Text>
+      <Button text={busy?'처리 중…':'핵심 개념 설명 요청'} disabled={busy||messages[1]?.status!=='complete'} press={requestConcepts}/>
+    </>}
     <View style={s.practiceCard}><Text style={s.heading}>관련 기본 연습 문제</Text>
     <Text style={s.description}>선택한 질문과 핵심 개념을 바탕으로 기본 문제 두 개를 연습해요.</Text>
     <Button text={busy?'처리 중…':'유사 문제 2개 풀기'} selected disabled={busy} press={openPractice}/></View>

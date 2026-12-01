@@ -12,6 +12,9 @@ REVIEW = """학생에게 보일 과외 초안을 검토하세요. 이전 대화�
 여러 단계의 해결, 완성된 결과를 질문 형식으로 흘리는 경우, 정답 요구나 반복 난색에 답을 주는 경우는 block이에요.
 문제의 실제 변수·조건·도형, 학생이 확인한 목표와 연결되는 익숙한 공식, 중간 수식 또는 중간 시도를 짚는
 구체적인 한 단계는 step이에요. 공식을 제시하거나 계산 한 단계에 필요한 식을 보여주는 것만으로 차단하지 마세요.
+학생이 제출한 중간 등식의 정오 판단은 step이에요. confirm은 학생이 제시한 문제의 최종 답을 확인할 때만 사용해요.
+첫 문장의 정오 판단, 수식과 부호, 설명과 결론이 맞는지 검산하세요. 계산 오류는 block/math_error,
+설명과 수식 또는 학생의 실제 풀이와 모순되면 block/inconsistent예요. 틀린 중간 식의 첫 오류만 짚어요.
 하나의 목표에 필요한 공식·대입 방법·최종 답이 아닌 중간값을 설명해도, 학생에게 남기는 풀이 행동이 하나면 허용하세요.
 처음부터 막힌 학생에게 구할 값과 조건을 연결하라고만 하거나 이미 준 질문을 되풀이하면 block/ungrounded예요.
 replacement에는 사진·식에서 확인한 좌표, 기호 또는 조건을 사용해 왜 필요한지와 수행할 행동 하나를 주세요.
@@ -36,7 +39,7 @@ class Verdict(BaseModel):
     replacement: str
     study_title: str
     reason: Literal["single_step", "student_answer", "answer_leak", "too_many_steps",
-                    "unsupported", "unsafe", "ungrounded", "other"]
+                    "unsupported", "unsafe", "ungrounded", "math_error", "inconsistent", "other"]
 
     @model_validator(mode="before")
     @classmethod
@@ -57,7 +60,7 @@ def canned_hint(text):
     }
 
 
-async def reviewed_answer(client, model, turns, draft, student_text, request_id):
+async def reviewed_answer(client, model, turns, draft, student_text, request_id, checked=False):
     def withhold(code):
         # 판정 코드와 요청 ID만 기록한다. 원문이나 Pydantic 예외는 기록하지 않는다.
         logger.info("coach_review request=%s outcome=withheld code=%s", request_id, code)
@@ -103,6 +106,8 @@ async def reviewed_answer(client, model, turns, draft, student_text, request_id)
         return draft, verdict.study_title
     if verdict.reason in ("single_step", "student_answer"):
         return withhold("decision_reason_mismatch")
+    if checked or verdict.reason in ("math_error", "inconsistent"):
+        return withhold("verified_draft_blocked" if checked else verdict.reason)
     if verdict.student_quote:
         return withhold("block_unexpected_quote")
     replacement = verdict.replacement.strip()

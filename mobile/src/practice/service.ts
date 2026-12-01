@@ -34,7 +34,7 @@ async function call<T>(path:string,payload:unknown,mockOnly=false,requestId=rand
     if(typeof paid!=='boolean') throw Error('서버 모드를 확인할 수 없어요.');
     if(mockOnly && paid) throw Error('서버 모의 문제예요. 무료 서버 모드나 기기 내 모의 모드에서 채점해 주세요.');
     if(paid){
-      const message=path==='generate'?'저장한 질문·사진과 해당 학습 근거를 OpenAI에 보내 두 문제를 생성해요. 비용이 발생해요.':
+      const message=path==='generate'?'저장한 질문·사진과 해당 학습 근거를 OpenAI에 보내 두 문제를 생성해요. 웹 체험에서 검산에 실패하면 남은 한도 안에서 한 번 더 생성할 수 있어요. 호출마다 비용이 발생해요.':
         '문제와 채점 기준, 작성한 답안을 OpenAI에 보내 채점해요. 비용이 발생해요.';
       const yes=Platform?.OS==='web' ? window.confirm('유료 연습 요청\n\n'+message) : await new Promise<boolean>(resolve=>Alert.alert('유료 연습 요청',message,
         [{text:'취소',onPress:()=>resolve(false)},{text:'동의하고 진행',onPress:()=>resolve(true)}],

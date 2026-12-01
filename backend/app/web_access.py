@@ -148,6 +148,20 @@ def epoch():
     return os.getenv("WEB_DEMO_EPOCH", "1") + ":" + os.getenv("WEB_DEMO_CODE_SHA256", "")
 
 
+def reserve_practice_retry(request):
+    """한 요청의 첫 출제와 별도로 수정 호출 1단위를 같은 원장에 예약한다."""
+    if not getattr(request.state,"demo_reserved",False) or not demo_live():
+        return False
+    with ledger() as db:
+        token, _ = active_session(db, request)
+        row = db.execute("UPDATE sessions SET used=used+1 WHERE token=? AND used+1<=?", (token, unit_limit))
+        if not row.rowcount:
+            raise HTTPException(429, "이 세션의 체험 한도에 도달했어요.")
+        increment(db, "total-units", 1, total_units)
+        increment(db, "reserved-cents", cents_per_call, budget_cents)
+    return True
+
+
 def validate_settings():
     if not demo_live():
         return
@@ -263,9 +277,12 @@ class DemoGate:
             row = db.execute("INSERT OR IGNORE INTO requests VALUES(?,?)", (token, request_id))
             if not row.rowcount:
                 raise HTTPException(409, "이미 접수된 요청이에요.")
+            row = db.execute("UPDATE sessions SET used=used+? WHERE token=? AND used+?<=?",
+                             (units,token,units,unit_limit))
+            if not row.rowcount:
+                raise HTTPException(429, "이 세션의 체험 한도에 도달했어요.")
             increment(db, "total-units", units, total_units)
             increment(db, "reserved-cents", cents_per_call*units, budget_cents)
-            db.execute("UPDATE sessions SET used=used+? WHERE token=?", (units, token))
             request.state.demo_solution_allowed = bool(unlocked)
             request.state.demo_reserved = True
 

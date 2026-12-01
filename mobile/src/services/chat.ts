@@ -66,12 +66,27 @@ export async function streamChat(question: Question, signal: AbortSignal, delta:
   }
 }
 
-export async function fetchAnalysis(sessionId: string, turns: LearningTurn[], paid: boolean, signal: AbortSignal) {
+export async function fetchAnalysis(sessionId: string, turns: LearningTurn[], paid: boolean, signal: AbortSignal,
+  concepts?:{image?:string}) {
   const base = process.env.EXPO_PUBLIC_API_BASE_URL?.trim().replace(/\/$/, '');
+  if (concepts) {
+    if (!base) throw new Error('서버 주소를 확인해 주세요.');
+    const config = await fetch(base + '/chat/config',{signal});
+    if (!config.ok) throw new Error('분석 서버에 연결하지 못했어요.');
+    const state = await config.json();
+    if (typeof state.paid!=='boolean' || (typeof document!=='undefined' && !state.paid))
+      throw new Error('실제 AI 체험 상태를 확인해 주세요.');
+    paid=state.paid;
+    if (paid && !await approveTutor(signal)) throw new Error('분석 전송을 취소했어요.');
+  }
   if (paid && !tutorApproved()) throw new Error('분석 동의를 확인해 주세요.');
   const response = await fetch(base + '/analysis', { method: 'POST', signal,
     headers: { 'Content-Type': 'application/json', 'X-Tutor-Approved': paid ? 'yes' : 'no' },
-    body: JSON.stringify({ session_id: sessionId, turns }) });
-  if (!response.ok) throw new Error('분석 보류');
+    body: JSON.stringify({ session_id: sessionId, turns, concept_only:concepts?true:undefined,image:concepts?.image }) });
+  if (!response.ok) {
+    if (response.status===429) throw new Error('분석 요청 한도에 도달했어요.');
+    if (response.status===401) throw new Error('체험 시간이 끝났어요. 마이페이지에서 확인해 주세요.');
+    throw new Error('학습 분석을 완료하지 못했어요.');
+  }
   return readAnalysis(await response.json());
 }

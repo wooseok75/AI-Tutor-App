@@ -91,7 +91,7 @@ export function DemoSettings({ offline, change, startChat }: {
       <Text style={s.body}>학습 기록은 이 브라우저에 저장돼요. 브라우저 데이터를 지우거나 다른 기기에서 접속하면 이전 기록을 불러올 수 없어요.</Text>
       <Text style={s.body}>질문을 보내기 전에 이름, 학교, 얼굴 등 개인정보를 가려 주세요. 웹 PIN은 이 브라우저의 풀이 설정이며 저장소를 수정할 수 있는 사람에게는 잠금을 강제할 수 없어요.</Text>
       {!offline && <>
-        <Text style={s.body}>{remaining === null ? '' : '남은 호출 단위 ' + remaining + ' · '}과외 답변은 2단위, 분석·출제·채점은 각각 1단위예요.</Text>
+        <Text style={s.body}>{remaining === null ? '' : '남은 호출 단위 ' + remaining + ' · '}과외 답변은 2단위, 분석·출제·채점은 각각 1단위예요. 출제 검산에 실패해 한 번 더 만들면 1단위가 추가돼요.</Text>
         <Pressable accessibilityRole="button" disabled={busy} style={s.secondary}
           onPress={() => void run(async () => { setRemaining(await demoUsage()); })}>
           <Text style={s.secondaryText}>남은 사용량 확인</Text>

@@ -12,7 +12,7 @@ import * as records from '../history/store';
 import * as notebook from '../notebook/store';
 import type { Note } from '../notebook/model';
 import { sessionContext, withPreviousPhoto } from '../history/context';
-import { practiceAnalysis, undecided, type LearningAnalysis, type LearningTurn } from './learning';
+import { mockConcepts, practiceAnalysis, undecided, type LearningAnalysis, type LearningTurn } from './learning';
 import { previewAnswer, previewQuestion } from './renderSample';
 
 type Request = { body: Question; answerId: number; offline: boolean; session:string; partial:string; completed?:boolean; previous?:Message };
@@ -83,13 +83,44 @@ export function useChat() {
     return saved;
   }
   function recordAnalysis(id:string,answerId:number,value:LearningAnalysis) {
-    try { records.saveAnalysis(id,answerId,value); refresh(); }
-    catch { setStorageError('학습 분석을 저장하지 못했어요.'); }
+    try {
+      if (!records.saveAnalysis(id,answerId,value)) {
+        if (__DEV__) console.warn('analysis stage=storage code=answer_unlinked');
+        return;
+      }
+      refresh();
+    }
+    catch { if (__DEV__) console.warn('analysis stage=storage code=write_failed');setStorageError('학습 분석을 저장하지 못했어요.');return; }
     if (session.current===id) setAnalyses(prev=>({...prev,[answerId]:value}));
   }
   const analysisJobs = useRef(new Map<string,AbortController>());
   const jobs = useRef(new Set<AbortController>());
   const [analyses, setAnalyses] = useState<Record<number, LearningAnalysis>>({});
+  async function requestConcepts(note:Note) {
+    const record=records.restore(note.session);
+    const first=record.messages.find(m=>m.role==='user' && (note.question===null || m.id===note.question));
+    const answer=first && record.messages.find(m=>m.id===first.id+1 && m.role==='tutor' && m.status==='complete');
+    if (!first || !answer) throw Error('이 질문에 대한 답변을 먼저 완료해 주세요.');
+    const turns=[{id:first.id,role:'user' as const,content:first.text||'첨부한 문제 사진'},
+      {id:answer.id,role:'assistant' as const,content:answer.mode==='풀이'?'학생이 올린 문제의 개념을 확인해 주세요.':answer.text.slice(0,4000)}];
+    const controller=new AbortController(), timer=setTimeout(()=>controller.abort(),35000);
+    jobs.current.add(controller);
+    try {
+      const result=offline||first.offline ? mockConcepts(turns) : await fetchAnalysis(note.session,turns,false,controller.signal,
+        {image:first.photo?records.photoPixels(first.photo):undefined});
+      if (controller.signal.aborted) throw Error('개념 분석을 완료하지 못했어요.');
+      const latest=records.restore(note.session).messages.find(m=>m.id===answer.id);
+      if (!latest || latest.text!==answer.text || !notebook.listNotes().some(n=>n.id===note.id))
+        throw Error('학습 기록이 바뀌었어요. 다시 열어 주세요.');
+      if (!result.core.length && !result.concept_review) throw Error('핵심 개념을 확인하지 못했어요. 문제의 조건을 확인해 주세요.');
+      if (!records.saveAnalysis(note.session,answer.id,{...undecided(),core:result.core,
+          subject:result.subject,unit:result.unit,concept_review:result.concept_review,study_title:result.study_title},true))
+        throw Error('분석을 이 질문에 연결하지 못했어요.');
+      refresh();
+    } finally {
+      clearTimeout(timer);jobs.current.delete(controller);
+    }
+  }
   function clearAnalysis() {
     session.current = '';
     setAnalyses({});
@@ -363,7 +394,7 @@ export function useChat() {
     changeOffline(value);
   }
   return { items, demoNotice, storageError, refresh, openSession, current:items.find(i=>i.id===session.current), selectedPhotoId,selectPhotoId,
-    notes, manageNote:manage, saveNote:(sessionId:string,questionId:number,state?:Note['state'],open?:(id:string)=>void)=>
+    notes, requestConcepts, manageNote:manage, saveNote:(sessionId:string,questionId:number,state?:Note['state'],open?:(id:string)=>void)=>
       manage(()=>{const id=notebook.saveNote(sessionId,questionId,state);open?.(id);}),
     rename:(id:string,title:string)=>manage(()=>records.rename(id,title)), markSolved:(id:string,yes:boolean)=>manage(()=>records.markSolved(id,yes)),
     remove:(id?:string)=>manage(()=>{if (!id || id===session.current) reset(); records.removeSessions(id);}),

@@ -128,12 +128,24 @@ export function replaceReply(session:string,id:number,previous:string,text:strin
     d.runSync('UPDATE learning_sessions SET updated=? WHERE id=?',Date.now(),session);
   });
 }
-export function saveAnalysis(session:string,id:number,value:LearningAnalysis) {
-  db().withTransactionSync(() => {
+export function saveAnalysis(session:string,id:number,value:LearningAnalysis,conceptOnly=false) {
+  const d=db();
+  let saved=false;
+  d.withTransactionSync(() => {
+    const previous=d.getFirstSync<{data:string}>('SELECT data FROM learning_analyses WHERE session=? AND answer=?',session,id);
+    if (previous) {
+      const before=readAnalysis(JSON.parse(previous.data));
+      const primary=conceptOnly?before:value;
+      value={...primary, core:value.core.length?value.core:before.core,
+        subject:value.subject||before.subject,unit:value.unit||before.unit,
+        concept_review:value.concept_review||before.concept_review,
+        study_title:before.study_title||value.study_title};
+    }
     // 삭제 직전에 시작한 분석이 늦게 도착해도 기록을 다시 만들지 않는다.
-    db().runSync(`INSERT OR REPLACE INTO learning_analyses
-      SELECT session,id,? FROM messages WHERE session=? AND id=? AND status='complete'`,JSON.stringify(value),session,id);
+    saved=!!d.runSync(`INSERT OR REPLACE INTO learning_analyses
+      SELECT session,id,? FROM messages WHERE session=? AND id=? AND role='tutor' AND status='complete'`,JSON.stringify(value),session,id).changes;
   });
+  return saved;
 }
 export function restore(session:string) {
   const d = db();

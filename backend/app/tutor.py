@@ -3,6 +3,7 @@ from hashlib import sha256
 import json
 import logging
 import os
+import re
 from collections import deque
 from pathlib import Path
 from time import monotonic
@@ -17,6 +18,7 @@ from pydantic import BaseModel, Field, StringConstraints, ValidationError, model
 from .photos import BODY_LIMIT, PHOTO_LIMIT, clean_photo
 from . import analysis, coach_review
 from .coaching import COACH, SOLUTION, TONE, attempted, mock_coach
+from .study_math import checked_hint, submitted_check
 from typing import Annotated
 
 load_dotenv(Path(__file__).resolve().parents[1] / ".env")
@@ -97,6 +99,7 @@ async def generate(q: Question, provider: str):
     """연결 종료 시 SDK 스트림을 닫고 토큰 수와 종료 상태만 기록한다."""
     request_id = uuid4().hex
     status = "cancelled"
+    stage = "generation"
     tokens_in = tokens_out = None
     study_title = ""
     try:
@@ -131,12 +134,19 @@ async def generate(q: Question, provider: str):
             async with asyncio.timeout(90), openai.AsyncOpenAI(max_retries=0, timeout=45) as client:
                 coaching = q.mode == "힌트"
                 draft = []
-                stream = await client.responses.create(model=model, instructions=request_instructions(q.mode, not q.history, has_image),
+                restricted = any(re.search(r"시험\s*(?:중|보고)|실시간\s*시험",t.content) for t in q.history)
+                math_check = submitted_check(q.question) if coaching and not restricted else None
+                guidance = request_instructions(q.mode, not q.history, has_image)
+                if math_check:
+                    guidance += "\n서버가 학생이 적은 등식만 검산했어요. 판정은 " + ("맞음" if math_check[0] else "틀림") + "이에요. 이를 문제 전체의 정답 판정으로 해석하지 마세요."
+                stream = await client.responses.create(model=model, instructions=guidance,
                                                        input=turns, max_output_tokens=max_output, store=False, stream=True)
                 async with stream:
                     completed = False
+                    refused = False
                     async for event in stream:
                         if event.type in ("response.output_text.delta", "response.refusal.delta"):
+                            refused |= event.type == "response.refusal.delta"
                             if coaching:
                                 draft.append(event.delta)
                             else:
@@ -154,8 +164,14 @@ async def generate(q: Question, provider: str):
                     if not completed:
                         raise RuntimeError("interrupted")
                 if coaching:
+                    stage = "review"
                     candidate = "".join(draft)
-                    reviewed = await coach_review.reviewed_answer(client, model, turns, candidate, q.question, request_id)
+                    if math_check and candidate.strip() and not refused:
+                        # 학생이 제출한 관계만 코드로 확인한다. 모델 초안의 모순은 학생 화면에 보내지 않는다.
+                        candidate = checked_hint(math_check)
+                        logger.info("tutor request=%s stage=math_check code=verified_student_relation",request_id)
+                    reviewed = await coach_review.reviewed_answer(client, model, turns, candidate, q.question, request_id,
+                                                                  checked=bool(math_check and not refused))
                     if not reviewed:
                         status = "review_withheld"
                         yield line("error", message="문제에 맞는 힌트를 확인하지 못했어요. 다시 시도해 주세요.")
@@ -163,7 +179,7 @@ async def generate(q: Question, provider: str):
                     answer, study_title = reviewed
                     yield line("delta", text=answer)
         status = "completed"
-        suggest = q.mode == "힌트" and attempted(q.question)
+        suggest = q.mode == "힌트" and bool(attempted(q.question) or submitted_check(q.question))
         yield line("done", **({"analysisSuggested": True} if suggest else {}),
                    **({"studyTitle": study_title} if study_title else {}))
     except (TimeoutError, openai.APITimeoutError):
@@ -179,8 +195,8 @@ async def generate(q: Question, provider: str):
         status = "error"
         yield line("error", message="답변을 완료하지 못했어요. 다시 시도해 주세요.")
     finally:
-        logger.info("tutor request=%s provider=%s status=%s input_tokens=%s output_tokens=%s",
-                    request_id, provider, status, tokens_in, tokens_out)
+        logger.info("tutor request=%s provider=%s stage=%s status=%s input_tokens=%s output_tokens=%s",
+                    request_id, provider, stage, status, tokens_in, tokens_out)
 
 
 @router.get("/chat/config")
@@ -254,12 +270,19 @@ analysis_keys: deque = deque(maxlen=1024)
 @router.post("/analysis", response_model=analysis.LearningAnalysis)
 async def learning_analysis(request: Request):
     provider = authorized_provider(request)
+    request_id = uuid4().hex
     try:
-        q = analysis.AnalysisRequest.model_validate_json(await read_body(request, 256_000))
+        q = analysis.AnalysisRequest.model_validate_json(await read_body(request, BODY_LIMIT))
     except ValidationError:
+        logger.info("analysis request=%s stage=request code=invalid_schema",request_id)
         raise HTTPException(422, "학습 대화 형식을 확인해 주세요.") from None
+    if q.image:
+        if not q.concept_only:
+            raise HTTPException(422, "개념 설명 요청에만 문제 사진을 첨부할 수 있어요.")
+        q.image = await asyncio.to_thread(clean_photo, q.image)
     key = (q.session_id, q.turns[-1].id, sha256(q.turns[-1].content.encode()).digest())
-    if key in analysis_keys:
-        raise HTTPException(409, "이미 분석을 요청한 대화예요.")
-    analysis_keys.append(key)
-    return await analysis.analyze(q, provider)
+    if not q.concept_only:
+        if key in analysis_keys:
+            raise HTTPException(409, "이미 분석을 요청한 대화예요.")
+        analysis_keys.append(key)
+    return await analysis.analyze(q, provider, request_id)

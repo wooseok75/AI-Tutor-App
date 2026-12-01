@@ -90,6 +90,29 @@ class TutorTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(events, [{"type": "delta", "text": hint}, done])
                 self.assertNotIn("review_withheld", str(logs.output))
 
+    async def test_checked_intermediate_math_cannot_publish_conflicting_draft(self):
+        contradictory = "아니요, 두 식은 달라요. 그런데 A-2(B-A)=3A-2B예요."
+        for statement, correct, concept in [
+            ("A-2(B-A) = 3A-2B야?", True, "부호가 양수가"),
+            ("A-2(B-A) = -A-2B", False, "항의 부호"),
+            ("1/2+1/3=2/5", False, "공배수"),
+            ("2x+3=7에서 2x=4", True, "해가 같아요"),
+        ]:
+            self.body = {"question":statement,"mode":"힌트"}
+            def review(body):
+                checked = body["input"][-1]["content"]
+                self.assertIn(concept,checked)
+                self.assertIn("식이 맞아요" if correct else "같지 않아요",checked)
+                return self.review_result("step")
+            with self.subTest(statement=statement):
+                events = await self.sdk_response(lambda _:self.generation_result(contradictory),review)
+                self.assertEqual([e["type"] for e in events],["delta","done"])
+                self.assertNotIn(contradictory,str(events))
+        self.body = {"question":"좌표가 왜 이렇죠?","mode":"힌트"}
+        events = await self.sdk_response(lambda _:self.generation_result(contradictory),
+            lambda _:self.review_result("block",reason="inconsistent",replacement="설명을 다시 볼까요?"))
+        self.assertEqual([event["type"] for event in events],["error"])
+
     async def test_photo_hint_and_followup_keep_geometry_and_replace_generic_draft(self):
         photo = self.photo()
         generic = "먼저 문제에서 구해야 하는 것과 주어진 조건 하나를 연결해 볼까요?"

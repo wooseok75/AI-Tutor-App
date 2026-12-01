@@ -126,6 +126,21 @@ export function conceptLesson(card:WeakConcept) {
     [card.name,...card.review].map(name=>reviewLessons[name]).find(Boolean) || '';
 }
 
+export function coreLessons(analyses:Record<number,LearningAnalysis>) {
+  const lessons=new Map<string,string>();
+  for (const analysis of Object.values(analyses)) {
+    for (const name of analysis.core) {
+      const label=name.trim();
+      if (label && !lessons.has(label)) lessons.set(label,reviewLessons[label]??'');
+    }
+    if (analysis.concept_review?.trim()) {
+      const label=analysis.core.find(name=>name.trim())?.trim()??'문제의 핵심 개념';
+      lessons.set(label,analysis.concept_review);
+    }
+  }
+  return lessons;
+}
+
 export function selectPacket(messages: Message[], analyses: Record<number, LearningAnalysis>): Packet {
   const observations = verified(messages, analyses);
   const ids = new Set<number>();

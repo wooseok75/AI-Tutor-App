@@ -631,6 +631,24 @@ test('문제별 학습 상태, 원본에 연결된 풀이 근거, 수동 제목�
   assert.equal(learning.studyTitle('x = 4'),'');
 });
 
+test('개념 설명을 같은 질문에 보강해도 진단·근거를 보존하고 없는 답변에는 저장하지 않는다',t=>{
+  const d=device(t);let repo=d.boot();
+  repo.beginTurn('concept',{id:1,text:'분수를 더했어요.',inputs:['text']},'힌트',false);
+  repo.saveReply('concept',2,'통분부터 확인해요.','complete','힌트');
+  const draft={...learning.undecided(),confidence:'잠정적 판단',suspected:['통분'],
+    evidence:[{message_id:1,quote:'분수를 더했어요.'}],error_type:'기본 개념 이해 부족'};
+  assert.ok(repo.saveAnalysis('concept',2,draft));
+  const lesson={...learning.undecided(),core:['통분'],concept_review:'공배수로 분모를 맞춰요.'};
+  assert.ok(repo.saveAnalysis('concept',2,lesson,true));
+  assert.equal(repo.saveAnalysis('concept',1,lesson,true),false);
+  assert.equal(repo.saveAnalysis('missing',2,lesson,true),false);
+  repo=d.boot();
+  const {analyses}=repo.restore('concept');
+  assert.deepEqual(analyses[2].evidence,draft.evidence);
+  assert.deepEqual(analyses[2].suspected,['통분']);
+  assert.equal(noteModel.coreLessons(analyses).get('통분'),lesson.concept_review);
+});
+
 test('v3 노트와 메모·즐겨찾기·연습·제출 기록을 질문별 v4로 손실 없이 이전한다',t=>{
   const d=device(t);let repo=d.boot();
   for(const id of [1,3]){

@@ -60,3 +60,11 @@ export function practiceAnalysis(turns: LearningTurn[]): LearningAnalysis {
   }
   return a;
 }
+
+export function mockConcepts(turns:LearningTurn[]):LearningAnalysis {
+  const result=practiceAnalysis(turns);
+  const text=turns[0]?.content??'';
+  const core=result.core.length?result.core:/통분|\d\s*\/\s*\d.*\+/.test(text)?['통분']:
+    /분배법칙|괄호|[A-Za-z]-\d+\([A-Za-z]/.test(text)?['분배법칙']:[];
+  return {...undecided(),core,study_title:result.study_title};
+}

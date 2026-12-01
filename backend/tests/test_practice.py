@@ -3,14 +3,18 @@ import base64
 from io import BytesIO
 from PIL import Image
 import os
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from time import time
+from uuid import uuid4
 import unittest
 from unittest.mock import AsyncMock, patch
 
 import httpx2
 import openai
-from fastapi import HTTPException
+from fastapi import FastAPI, HTTPException
 from app.main import app
-from app import practice, tutor
+from app import practice, tutor, web_access
 
 
 class PracticeTests(unittest.IsolatedAsyncioTestCase):
@@ -50,6 +54,37 @@ class PracticeTests(unittest.IsolatedAsyncioTestCase):
         grade = await self.client.post("/practice/grade", json={"problem": problems[0], "response": problems[0]["solution"]})
         self.assertEqual(grade.json()["status"], "정답")
 
+    async def test_invalid_audit_retries_once_only_with_reserved_demo_budget(self):
+        rows=json.loads(practice.examples.read_text(encoding="utf8"))[0]
+        valid=practice.Audit(sufficient_conditions=True,solution_matches=True,appropriate_prerequisites=True,answer_hidden=True)
+        invalid=valid.model_copy(update={"solution_matches":False})
+        passed=practice.GeneratedPair(readable=True,problems=rows,checks=[valid,valid])
+        failed=passed.model_copy(update={"checks":[valid,invalid]})
+        app=FastAPI()
+        app.include_router(web_access.router)
+        app.include_router(practice.router)
+        app.add_middleware(web_access.DemoGate)
+        for budget, second, expected, units in [(70,passed,200,2),(70,failed,422,2),(35,passed,429,1)]:
+            with (self.subTest(budget=budget,expected=expected), TemporaryDirectory() as directory,
+                patch.dict(os.environ,WEB_LEDGER_PATH=str(Path(directory)/"ledger.db"),WEB_LEDGER_DATABASE_URL="",
+                    WEB_REQUIRE_POSTGRES="0",WEB_DEMO_CODE_SHA256=web_access.digest("fixture-only"),
+                    WEB_DEMO_EXPIRES=str(int(time())+120),WEB_LIVE_ENABLED="1",TUTOR_PROVIDER="openai",OPENAI_API_KEY="test-only"),
+                patch.object(web_access,"enabled",True),patch.object(web_access,"budget_cents",budget),
+                patch.object(practice,"structured",new_callable=AsyncMock,side_effect=[failed,second]) as generate,
+                self.assertLogs("uvicorn.error") as logs):
+                async with httpx2.AsyncClient(transport=httpx2.ASGITransport(app=app),base_url="http://test") as client:
+                    session=await client.post("/demo/session",content="fixture-only")
+                    headers={"Authorization":"Bearer "+session.json()["token"],"X-Demo-Request":str(uuid4()),"X-Tutor-Approved":"yes"}
+                    response=await client.post("/practice/generate",json=self.context,headers=headers)
+                    usage=await client.get("/demo/usage",headers=headers)
+                self.assertEqual(response.status_code,expected)
+                self.assertEqual(generate.await_count,units)
+                self.assertEqual(usage.json()["remaining"],web_access.unit_limit-units)
+                with web_access.ledger() as db:
+                    self.assertEqual(db.execute("SELECT used FROM limits WHERE name='total-units'").fetchone()[0],units)
+                    self.assertEqual(db.execute("SELECT used FROM limits WHERE name='reserved-cents'").fetchone()[0],35*units)
+                self.assertIn("code=audit_solution_matches_2",str(logs.output))
+
     def test_duplicate_checks_include_image_transcription_and_near_copies(self):
         rows = json.loads(practice.examples.read_text(encoding="utf8"))[-1]
         context = practice.Context(**(self.context | {"question":"사진 속 문제", "figures":True}))
@@ -57,10 +92,10 @@ class PracticeTests(unittest.IsolatedAsyncioTestCase):
         practice.validate_pair(pair,context,"점 P(1, 0), Q(4, 2), R(1, 8)을 꼭짓점으로 하는 영역을 이등분하세요.")
         for excerpt in (rows[0]["body"], "좌표평면에서 점 D(1, 2)과 C(4, 7)를 지나는 직선 DC의 기울기를 구하여라.",
                         "A(-1, 1), B(3, 5), C(0, 7)를 잇는 삼각형의 넓이를 이등분하세요."):
-            with self.subTest(excerpt=excerpt), self.assertRaisesRegex(ValueError,"본문 중복"):
+            with self.subTest(excerpt=excerpt), self.assertRaisesRegex(ValueError,"원본 문제 중복"):
                 practice.validate_pair(pair,context,excerpt)
         altered = rows[0] | {"body":rows[0]["body"].replace("-1","-2"),"figure":None,"diagram_required":False}
-        with self.assertRaisesRegex(ValueError,"본문 중복"):
+        with self.assertRaisesRegex(ValueError,"생성 문제 사이 중복"):
             practice.validate_pair(practice.Pair(readable=True,problems=[rows[0],altered]),context)
         self.assertTrue(practice.too_similar("1/2 + 1/3의 값을 구하세요.",r"$\frac{1}{2}+\frac{1}{3}$"))
 
@@ -143,6 +178,7 @@ class PracticeTests(unittest.IsolatedAsyncioTestCase):
             result.checks=[check,check]
             response = await self.client.post("/practice/generate",json=self.context,headers=headers)
             self.assertEqual(response.status_code,422)
+            self.assertIn("1번 문제의 정답과 해설",response.json()["detail"])
 
     def test_latex_answers_still_require_correct_arithmetic(self):
         rows=json.loads(practice.examples.read_text(encoding="utf8"))[0]

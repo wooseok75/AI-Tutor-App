@@ -60,6 +60,28 @@ class LearningTests(unittest.IsolatedAsyncioTestCase):
                 sdk.assert_not_called()
         self.assertEqual(response.json(), analysis.unknown().model_dump())
 
+    async def test_concept_only_and_verified_correct_work_have_no_false_weakness(self):
+        self.turns[0]["content"] = "괄호 전개는 어떻게 시작해요?"
+        response=await self.http.post("/analysis",json=self.payload()|{"concept_only":True})
+        self.assertEqual(response.json()["core"],["분배법칙"])
+        self.assertFalse(response.json()["suspected"])
+        self.turns[0]["content"] = "A-2(B-A)=3A-2B야?"
+        with patch.dict(os.environ, TUTOR_PROVIDER="openai"), patch.object(openai,"AsyncOpenAI") as sdk:
+            response=await self.http.post("/analysis",json=self.payload(),headers={"x-tutor-approved":"yes"})
+            sdk.assert_not_called()
+        self.assertEqual(response.json()["understood"],["분배법칙"])
+        self.assertFalse(response.json()["suspected"])
+
+    def test_unlinked_evidence_keeps_general_concept_without_weakness(self):
+        turns=analysis.AnalysisRequest(**self.payload()).turns
+        result=analysis.mock_analysis(turns)
+        result.evidence[0].quote="does not exist"
+        result.concept_review="공배수로 분모를 맞춰요."
+        safe=analysis.grounded(result,turns)
+        self.assertEqual(safe.core,["통분"])
+        self.assertEqual(safe.concept_review,"공배수로 분모를 맞춰요.")
+        self.assertFalse(safe.suspected)
+
     async def test_notebook_mock_and_consent(self):
         packet = {"sources": [{"id": 1, "role": "user", "text": "통분이 뭐야?"}], "concepts": [], "evidence": []}
         with patch.object(openai, "AsyncOpenAI") as sdk:
