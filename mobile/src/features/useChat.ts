@@ -212,7 +212,7 @@ export function useChat() {
     const timeout = setTimeout(() => controller.abort(), 100000);
     try {
       if (Platform?.OS === 'web' && !request.offline && !request.body.image) {
-        request.body.history = withPreviousPhoto(request.body.history, messages, request.answerId - 1, records.photoPixels);
+        request.body.history = withPreviousPhoto(request.body.history, messages, request.answerId - 1, records.photoPixels, request.body.mode);
       }
       if (request.offline) {
         await new Promise(resolve => setTimeout(resolve, 400));

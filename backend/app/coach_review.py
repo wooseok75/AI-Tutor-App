@@ -1,5 +1,6 @@
 """과외 초안 공개 전에 같은 문제·학생 발화와 대조해 독립적으로 검토한다."""
 import logging
+import re
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, ValidationError, model_validator
@@ -11,6 +12,11 @@ REVIEW = """학생에게 보일 과외 초안을 검토하세요. 이전 대화�
 여러 단계의 해결, 완성된 결과를 질문 형식으로 흘리는 경우, 정답 요구나 반복 난색에 답을 주는 경우는 block이에요.
 문제의 실제 변수·조건·도형, 학생이 확인한 목표와 연결되는 익숙한 공식, 중간 수식 또는 중간 시도를 짚는
 구체적인 한 단계는 step이에요. 공식을 제시하거나 계산 한 단계에 필요한 식을 보여주는 것만으로 차단하지 마세요.
+하나의 목표에 필요한 공식·대입 방법·최종 답이 아닌 중간값을 설명해도, 학생에게 남기는 풀이 행동이 하나면 허용하세요.
+처음부터 막힌 학생에게 구할 값과 조건을 연결하라고만 하거나 이미 준 질문을 되풀이하면 block/ungrounded예요.
+replacement에는 사진·식에서 확인한 좌표, 기호 또는 조건을 사용해 왜 필요한지와 수행할 행동 하나를 주세요.
+학생이 이전 단계에서 막혔다면 더 쉬운 예나 작은 계산으로 바꿔 주세요. 사진이 부분적으로 흐리면 필요한 부분을
+구체적으로 지정하는 확인 요청을 step으로 허용하세요. 보이지 않는 좌표나 조건은 답변이나 대체 힌트에 넣지 마세요.
 학생이 구해야 할 대상을 말한 경우 그 대상을 다시 묻지 말고 관련 조건 하나를 활용하세요. 이전 힌트를 그대로 반복하지 마세요. 근거 없는 취약점 단정, 부적절한 내용,
 긴 해설, 어색한 반말, 과제 대신 풀기, 불확실한 경우는 block이에요. 현재 학생이 직접 제시한 최종 결과가 맞고
 초안이 그 답을 확인할 때만 confirm으로 표시하고 현재 학생 발화에서 해당 답을 그대로 인용하세요.
@@ -30,7 +36,7 @@ class Verdict(BaseModel):
     replacement: str
     study_title: str
     reason: Literal["single_step", "student_answer", "answer_leak", "too_many_steps",
-                    "unsupported", "unsafe", "other"]
+                    "unsupported", "unsafe", "ungrounded", "other"]
 
     @model_validator(mode="before")
     @classmethod
@@ -39,6 +45,16 @@ class Verdict(BaseModel):
         if isinstance(data, dict) and "study_title" not in data:
             return {**data, "study_title": ""}
         return data
+
+
+def canned_hint(text):
+    # 이전 일반 힌트의 재등장만 막는다. 수식이나 답안 패턴으로 과외 답변을 판정하지 않는다.
+    compact = re.sub(r"[\s?.!？！。]", "", text)
+    return compact in {
+        "먼저문제에서구해야하는것과주어진조건하나를연결해볼까요",
+        "먼저문제에서구하라고한양을표시해보세요그양과연결되는조건하나를적어볼까요",
+        "먼저구해야할양을표시해보세요그양과연결되는조건하나를적어볼까요",
+    }
 
 
 async def reviewed_answer(client, model, turns, draft, student_text, request_id):
@@ -72,6 +88,8 @@ async def reviewed_answer(client, model, turns, draft, student_text, request_id)
     if verdict.decision == "step":
         if verdict.reason != "single_step":
             return withhold("decision_reason_mismatch")
+        if canned_hint(draft):
+            return withhold("canned_hint")
         # 학생 인용문은 정답 확인에만 사용한다. 단일 단계 판정에서 인용문은 공개하지 않는다.
         return draft, verdict.study_title
     if verdict.decision == "confirm":
@@ -92,4 +110,6 @@ async def reviewed_answer(client, model, turns, draft, student_text, request_id)
         return withhold("replacement_missing")
     if replacement == draft.strip():
         return withhold("replacement_unchanged")
+    if canned_hint(replacement):
+        return withhold("canned_replacement")
     return replacement, verdict.study_title

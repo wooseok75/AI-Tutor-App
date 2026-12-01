@@ -30,7 +30,7 @@ class LearningTests(unittest.IsolatedAsyncioTestCase):
             with self.subTest(text=text):
                 answer = tutor.mock_answer(tutor.Question(question=text, mode="힌트", history=history))
                 self.assertIn(expected, answer)
-        self.assertIn("어디까지", tutor.mock_answer(tutor.Question(image="fixture", mode="힌트")))
+        self.assertIn("판독할 수 없어요", tutor.mock_answer(tutor.Question(image="fixture", mode="힌트")))
         wrong = self.turns[0]["content"]
         first = tutor.mock_answer(tutor.Question(question=wrong, mode="힌트"))
         again = tutor.mock_answer(tutor.Question(question=wrong, mode="힌트", history=[tutor.Turn(role="user", content=wrong)]))

@@ -90,6 +90,52 @@ class TutorTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(events, [{"type": "delta", "text": hint}, done])
                 self.assertNotIn("review_withheld", str(logs.output))
 
+    async def test_photo_hint_and_followup_keep_geometry_and_replace_generic_draft(self):
+        photo = self.photo()
+        generic = "먼저 문제에서 구해야 하는 것과 주어진 조건 하나를 연결해 볼까요?"
+        hint = "넓이를 이등분하는 직선을 찾으려면 먼저 AC와 y축이 만나는 위치가 필요해요. A와 C의 y좌표 차이를 x좌표 차이로 나눠 기울기를 구해 볼까요?"
+        self.body = {"question": "뭐를 먼저 시작해야 할까?", "mode": "힌트", "image": photo}
+        def generate(req):
+            body = json.loads(req.content)
+            self.assertIn("x=0", body["instructions"])
+            self.assertIn("첨부 문제 사진은", body["instructions"])
+            self.assertEqual(sum(isinstance(t["content"], list) for t in body["input"]), 1)
+            return self.generation_result(generic)
+        def review(body):
+            self.assertIn("block/ungrounded", body["instructions"])
+            self.assertEqual(body["input"][-1]["content"], generic)
+            return self.review_result("block", replacement=hint, reason="ungrounded")
+        events = await self.sdk_response(generate, review)
+        self.assertEqual(events[0], {"type": "delta", "text": hint})
+        self.body = {"question": "기울기를 구하는 법을 아직 모르겠어요.", "mode": "힌트", "history": [
+            {"role": "user", "content": "뭐를 먼저 시작해야 할까?", "image": photo},
+            {"role": "assistant", "content": hint},
+        ]}
+        next_hint = "기울기는 오른쪽으로 간 거리당 위로 얼마나 이동했는지예요. 먼저 C의 y좌표에서 A의 y좌표를 빼 볼까요?"
+        def followup(req):
+            body = json.loads(req.content)
+            self.assertEqual(body["input"][0]["content"][1]["type"], "input_image")
+            self.assertIn("기울기", body["input"][1]["content"])
+            self.assertEqual(body["input"][-1]["content"], self.body["question"])
+            return self.generation_result(next_hint)
+        events = await self.sdk_response(followup, lambda _: self.review_result("step"))
+        self.assertEqual(events[0], {"type": "delta", "text": next_hint})
+        events = await self.sdk_response(generate)
+        self.assertEqual([e["type"] for e in events], ["error"])
+
+    def test_mock_first_steps_and_smaller_followup(self):
+        for question, expected, answer in [
+            ("1/2 + 1/3을 어떻게 풀까요?", "공배수", "5/6"),
+            ("2x²-4x+2=0을 어떻게 풀까요?", "양변을 2로", "x=1"),
+        ]:
+            with self.subTest(question=question):
+                hint = tutor.mock_answer(tutor.Question(question=question, mode="힌트"))
+                self.assertIn(expected, hint)
+                self.assertNotIn(answer, hint)
+        followup = tutor.Question(question="모르겠어요.", mode="힌트", history=[
+            {"role": "user", "content": "1/2 + 1/3을 어떻게 풀까요?"}])
+        self.assertIn("2, 4, 6", tutor.mock_answer(followup))
+
     async def test_withheld_logs_only_fixed_reason_codes(self):
         question = "비공개 질문 1/2 + 1/3을 어떻게 풀까요?"
         self.body = {"question": question, "mode": "힌트"}
@@ -102,6 +148,8 @@ class TutorTests(unittest.IsolatedAsyncioTestCase):
             (draft, "confirm", {"quote": "5/6"}, "confirm_quote_not_found"),
             (draft, "step", {"reason": "비공개 비정상 필드"}, "invalid_verdict"),
             (" ", "step", {}, "empty_draft"),
+            ("먼저 문제에서 구해야 하는 것과 주어진 조건 하나를 연결해 볼까요?", "step", {}, "canned_hint"),
+            (draft, "block", {"reason":"ungrounded", "replacement":"먼저 문제에서 구해야 하는 것과 주어진 조건 하나를 연결해 볼까요?"}, "canned_replacement"),
         ]:
             with self.subTest(code=code), self.assertLogs("uvicorn.error") as logs:
                 events = await self.sdk_response(lambda _: self.generation_result(candidate),

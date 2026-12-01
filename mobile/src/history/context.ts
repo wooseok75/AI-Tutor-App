@@ -23,7 +23,8 @@ export function sessionContext(messages:Message[], offline:boolean, analysis?:Le
 }
 
 // 가장 최근 문제 사진 한 장만 같은 세션과 실행 환경에서 다시 사용한다.
-export function withPreviousPhoto(turns: Turn[], messages: Message[], studentId: number, pixels: (photo: NonNullable<Message['photo']>) => string) {
+export function withPreviousPhoto(turns: Turn[], messages: Message[], studentId: number,
+  pixels: (photo: NonNullable<Message['photo']>) => string, mode?: Mode) {
   const source = [...messages].reverse().find(m => m.role === 'user' && !m.offline &&
     m.id < studentId && (m.photo || m.missingPhoto));
   if (source?.missingPhoto) throw Error('이전 문제 사진을 찾을 수 없어요. 사진을 다시 첨부해 주세요.');
@@ -32,5 +33,8 @@ export function withPreviousPhoto(turns: Turn[], messages: Message[], studentId:
     content: source.text.slice(0,4000) || '첨부한 문제 사진', image: pixels(source.photo)};
   if (turns.some(turn => turn.id === source.id))
     return turns.map(turn => turn.id === source.id ? photoTurn : {...turn, image: undefined});
-  return [...turns.slice(-11).map(turn => ({...turn, image: undefined})), photoTurn].sort((a,b) => a.id - b.id);
+  // 최근 문맥에서 빠진 원본 사진을 복원할 때 첫 힌트도 가능한 범위에서 함께 유지한다.
+  const openingHint = sessionContext(messages.filter(m=>m.id===source.id || m.id===source.id+1),false,undefined,mode)[1];
+  const related = turns.filter(turn=>turn.id>source.id+1).slice(-10).map(turn=>({...turn,image:undefined}));
+  return openingHint ? [photoTurn,openingHint,...related] : [photoTurn,...related];
 }

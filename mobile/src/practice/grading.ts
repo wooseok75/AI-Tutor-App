@@ -1,8 +1,11 @@
+import type { Figure } from './figure';
+
 export type Problem = {
   id:string; title:string; body:string; kind:'객관식'|'단답형'|'서술형'; difficulty:'기본'|'응용';
   subject:string; unit:string; concept:string; choices:string[]; answer:string; aliases:string[];
   solution:string; explanation:string; rubric:string; weakness:string; purpose:string;
   form:'동치식'|'조건 확인'; unit_suffix:string;
+  diagram_required?:boolean; figure?:Figure|null;
 };
 export type Grade = {status:'정답'|'부분 정답'|'오답'|'판단 보류'; feedback:string; error_type?:string};
 

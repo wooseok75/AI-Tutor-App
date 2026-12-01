@@ -13,6 +13,16 @@ test('첫 접근과 개념 질문을 구분하고 이전 풀이 정답을 과외
   assert.equal(sessionContext(history,false,undefined,'풀이')[1].content,'최종 답');
 });
 
+test('모의 분수 및 이차방정식 질문은 구체적인 첫 행동과 더 작은 후속 힌트를 준다',()=>{
+  const first='1/2 + 1/3을 어떻게 풀어야 할지 모르겠어.';
+  assert.match(replyTo(first,false,'힌트'),/공배수/);
+  assert.doesNotMatch(replyTo(first,false,'힌트'),/5\/6/);
+  assert.match(replyTo('아직 모르겠어요.',false,'힌트',[first]),/2, 4, 6/);
+  const quadratic=replyTo('2x²-4x+2=0을 어떻게 풀까요?',false,'힌트');
+  assert.match(quadratic,/양변을 2로/);
+  assert.doesNotMatch(quadratic,/x\s*=\s*1/);
+});
+
 function dialogue(...attempts) {
   const previous = [];
   return attempts.flatMap((content, i) => {
@@ -22,7 +32,7 @@ function dialogue(...attempts) {
   });
 }
 test('사진과 개념 질문은 출발점을 확인하고 개념 질문만으로 약점을 만들지 않는다', () => {
-  assert.match(replyTo('', false, '힌트', [], true), /어디까지/);
+  assert.match(replyTo('', false, '힌트', [], true), /판독할 수 없어요/);
   const conversation = dialogue('통분이 뭐야?');
   assert.match(conversation.at(-1).content, /3\/6/);
   assert.deepEqual(practiceAnalysis(conversation), {...undecided(),study_title:'분수의 덧셈과 통분'});

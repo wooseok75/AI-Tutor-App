@@ -5,6 +5,7 @@ import { restore, photoPixels, type Summary } from '../history/store';
 import { conceptCards, noteContext, verified, type Note } from '../notebook/model';
 import type { Grade, Problem } from './grading';
 import { localGrade } from './grading';
+import { figureReference, readFigure } from './figure';
 import * as store from './store';
 import examples from './examples.json';
 
@@ -74,18 +75,22 @@ export function generate(note:Note,session:Summary,offline:boolean,fail:boolean)
     const attempts=original.filter(m=>m.role==='user' && m.text.trim())
       .slice(-5).map(m=>({id:m.id,text:m.text.slice(0,350)}));
     const concepts=[...new Set(Object.values(analyses).flatMap(a=>a.core))].slice(0,16);
-    const weaknesses=conceptCards(observations).slice(0,8).map(c=>({name:c.name,errors:[...c.errors],
+    const weaknesses=conceptCards(observations).filter(c=>!c.understood).slice(0,8).map(c=>({name:c.name,errors:[...c.errors],
       confidence:c.latest.data.confidence,state:c.latest.data.state,understood:c.understood,
       review:[...c.review].slice(0,6),evidence:[...c.evidence].slice(-3).map(([id,quote])=>({id,quote:quote.slice(0,350)}))}));
-    const context={question:first.text.slice(0,4000),subject:analyses[first.id+1]?.subject??'',unit:analyses[first.id+1]?.unit??'',attempts,concepts,weaknesses,previous,basic_only:true};
+    const context={question:first.text.slice(0,4000),subject:analyses[first.id+1]?.subject??'',unit:analyses[first.id+1]?.unit??'',
+      attempts,concepts,weaknesses,previous,figures:true};
     let mock=offline||messages.some(m=>m.offline)?1:0;
     let problems:Problem[];
     if(mock){
       if(fail) throw Error('모의 문제를 생성하지 못했어요.');
       const text=[first.text,...concepts,...weaknesses.map(c=>c.name)].join(' ');
-      const topic=/통분|분수|\d\/\d/.test(text)?'통분':/분배|일차식/.test(text)?'분배법칙':'';
-      const pair=examples.find(pair=>pair[0].concept===topic && pair.every(p=>!previous.includes(p.body)));
-      if(!pair) throw Error('이 원본에 사용할 새 모의 문제가 없어요. 분수 또는 분배법칙 문제로 연습해 주세요.');
+      const topic=/좌표평면|삼각형.*좌표|직선.*기울기/.test(text)?'좌표평면':/통분|분수|\d\/\d/.test(text)?'통분':/분배|일차식/.test(text)?'분배법칙':'';
+      const compact=(value:string)=>value.normalize('NFKC').replace(/\s+/g,'').toLowerCase();
+      const original=compact(first.text);
+      const pair=examples.find(pair=>pair[0].concept===topic && pair.every(p=>!previous.includes(p.body) &&
+        !(original.length>=6 && compact(p.body).includes(original))));
+      if(!pair) throw Error('이 원본에 사용할 새 모의 문제가 없어요. 분수, 분배법칙 또는 좌표평면 예시로 연습해 주세요.');
       problems=pair.map(p=>({...p,difficulty:'기본',id:randomUUID()} as Problem));
     } else {
       const image=source?.photo?read('사진 변환','원본 사진을 읽지 못했어요. 저장된 사진을 확인해 주세요.',()=>photoPixels(source.photo!)):null;
@@ -96,6 +101,13 @@ export function generate(note:Note,session:Summary,offline:boolean,fail:boolean)
         !['객관식','단답형','서술형'].includes(p.kind) || p.difficulty!=='기본' ||
         ![p.choices,p.aliases].every(list=>Array.isArray(list)&&list.every(v=>typeof v==='string'))))
         throw failure('응답 검증','문제 형식을 확인하지 못했어요. 다시 시도해 주세요.');
+    }
+    for (const problem of problems) {
+      const figure=readFigure(problem.figure,problem.body);
+      if (!figure && (problem.figure || problem.diagram_required ||
+          [problem.body,problem.title,...problem.choices].some(figureReference))) {
+        throw failure('도형 검증','문제의 그림과 조건을 확인하지 못했어요. 다시 시도해 주세요.');
+      }
     }
     return read('SQLite 저장','생성된 문제를 저장하지 못했어요. 기기 저장 공간을 확인해 주세요.',
       ()=>store.saveSet(note.id,JSON.stringify({concepts,weaknesses:weaknesses.map(w=>w.name)}),problems,mock));

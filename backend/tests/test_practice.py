@@ -23,7 +23,7 @@ class PracticeTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_pair_reuse_context_and_grading(self):
         pair = (await self.client.post("/practice/generate", json=self.context)).json()["problems"]
-        self.assertEqual([p["difficulty"] for p in pair], ["기본", "응용"])
+        self.assertEqual([p["difficulty"] for p in pair], ["기본", "기본"])
         self.assertNotEqual(pair[0]["id"], pair[1]["id"])
         self.context.update(previous=[p["body"] for p in pair], weaknesses=[{"name":"통분"}])
         next_pair = (await self.client.post("/practice/generate", json=self.context)).json()["problems"]
@@ -49,6 +49,63 @@ class PracticeTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(all(p["concept"] == "통분" for p in problems))
         grade = await self.client.post("/practice/grade", json={"problem": problems[0], "response": problems[0]["solution"]})
         self.assertEqual(grade.json()["status"], "정답")
+
+    def test_duplicate_checks_include_image_transcription_and_near_copies(self):
+        rows = json.loads(practice.examples.read_text(encoding="utf8"))[-1]
+        context = practice.Context(**(self.context | {"question":"사진 속 문제", "figures":True}))
+        pair = practice.Pair(readable=True,problems=rows)
+        practice.validate_pair(pair,context,"점 P(1, 0), Q(4, 2), R(1, 8)을 꼭짓점으로 하는 영역을 이등분하세요.")
+        for excerpt in (rows[0]["body"], "좌표평면에서 점 D(1, 2)과 C(4, 7)를 지나는 직선 DC의 기울기를 구하여라.",
+                        "A(-1, 1), B(3, 5), C(0, 7)를 잇는 삼각형의 넓이를 이등분하세요."):
+            with self.subTest(excerpt=excerpt), self.assertRaisesRegex(ValueError,"본문 중복"):
+                practice.validate_pair(pair,context,excerpt)
+        altered = rows[0] | {"body":rows[0]["body"].replace("-1","-2"),"figure":None,"diagram_required":False}
+        with self.assertRaisesRegex(ValueError,"본문 중복"):
+            practice.validate_pair(practice.Pair(readable=True,problems=[rows[0],altered]),context)
+        self.assertTrue(practice.too_similar("1/2 + 1/3의 값을 구하세요.",r"$\frac{1}{2}+\frac{1}{3}$"))
+
+    def test_diagram_coordinates_conditions_and_numeric_answers(self):
+        rows = json.loads(practice.examples.read_text(encoding="utf8"))[-1]
+        context = practice.Context(**(self.context | {"figures":True}))
+        self.assertEqual(practice.validate_figure(practice.Figure.model_validate(rows[0]["figure"]),rows[0]["body"]),1)
+        self.assertEqual(practice.validate_figure(practice.Figure.model_validate(rows[1]["figure"]),rows[1]["body"]),9)
+        for update, error in [
+            ({"figure":None},"그림 누락"),
+            ({"figure":None,"diagram_required":False,"body":"아래 그림과 같이 직선의 기울기를 구하세요."},"그림 누락"),
+            ({"body":rows[0]["body"].replace("3, 5","3, 6")},"도형 조건 불일치"),
+            ({"figure":rows[0]["figure"] | {"edges":[{"start":"A","end":"B","kind":"segment"}]}},"도형 조건 불일치"),
+            ({"figure":rows[0]["figure"] | {"task":"none","task_points":[]}},"도형 조건 불일치"),
+            ({"answer":"2"},"좌표 검산"),
+        ]:
+            with self.subTest(error=error), self.assertRaisesRegex(ValueError,error):
+                practice.validate_pair(practice.Pair(readable=True,problems=[rows[0]|update, rows[1]]),context)
+
+    async def test_diagram_sdk_schema_and_existing_mock_compatibility(self):
+        ctx=self.context | {"figures":True,"question":"좌표평면 위 삼각형을 이등분하는 직선을 구하세요."}
+        response=await self.client.post("/practice/generate",json=ctx)
+        self.assertEqual(response.status_code,200)
+        rows=response.json()["problems"]
+        self.assertEqual([row["figure"]["task"] for row in rows],["slope","triangle_area"])
+        self.assertEqual([row["difficulty"] for row in rows],["기본","기본"])
+        checks=dict(sufficient_conditions=True,solution_matches=True,appropriate_prerequisites=True,answer_hidden=True)
+        def handler(request):
+            schema=json.loads(request.content)["text"]["format"]["schema"]
+            self.assertIn("figure",schema["$defs"]["GeneratedProblem"]["required"])
+            output=json.dumps(dict(readable=True,problems=rows,checks=[checks,checks],
+                source_excerpt="좌표평면 위 점 P(1, 0), Q(4, 2), R(1, 8)로 된 삼각형을 이등분하세요.",
+                distinct_from_source=True,distinct_from_other=True))
+            return httpx2.Response(200,json={"status":"completed","output":[{"type":"message","role":"assistant",
+                "content":[{"type":"output_text","text":output,"annotations":[]}]}]})
+        sdk=openai.AsyncOpenAI(api_key="test-only",base_url="http://test.invalid/v1",
+                              http_client=httpx2.AsyncClient(transport=httpx2.MockTransport(handler)))
+        img=BytesIO()
+        Image.new("RGB",(24,24)).save(img,format="JPEG")
+        with patch.dict(os.environ,TUTOR_PROVIDER="openai",OPENAI_API_KEY="test-only",OPENAI_MODEL="test"), \
+                patch.object(openai,"AsyncOpenAI",return_value=sdk):
+            response=await self.client.post("/practice/generate",json=ctx|{"image":base64.b64encode(img.getvalue()).decode()},
+                                           headers={"X-Tutor-Approved":"yes"})
+        self.assertEqual(response.status_code,200)
+        self.assertNotIn("source_excerpt",response.json())
 
     def test_rejects_invalid_generated_pairs(self):
         problems = json.loads(practice.examples.read_text(encoding="utf8"))[0]

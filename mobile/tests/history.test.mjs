@@ -12,6 +12,7 @@ import { sessionContext, withPreviousPhoto } from '../src/history/context.ts';
 import { asPassages, filterNotes, mockPicks, revision, selectPacket, verified } from '../src/notebook/model.ts';
 import * as noteModel from '../src/notebook/model.ts';
 import * as grading from '../src/practice/grading.ts';
+import * as figure from '../src/practice/figure.ts';
 import { randomUUID } from 'node:crypto';
 import { permittedMode, replyTo } from '../src/features/mockTutor.ts';
 import * as mockTutor from '../src/features/mockTutor.ts';
@@ -54,7 +55,7 @@ function device(t) {
     const code=fs.readFileSync(new URL('../src/'+file,import.meta.url),'utf8');
     const api={};
     new Function('require','exports',ts.transpile(code,{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}))(
-      name=>name==='../history/store'?repo:bindings[name]??require(name),api);
+      name=>name==='../history/store'?repo:name==='./figure'?figure:bindings[name]??require(name),api);
     return api;
   }
   function boot(){
@@ -538,6 +539,39 @@ test('웹 후속 질문에는 같은 실제 세션에서 가장 최근 사진 �
     [1,'문제 사진','encoded-photo'], [2,'어떤 길이를 구해야 할까요?',undefined],
     [3,'EF의 길이요.',undefined], [4,'EF를 포함하는 삼각형을 찾아 보세요.',undefined],
   ]);
+});
+
+test('잘린 이미지 턴을 복원할 때 다른 문제와 그림 이전 답변은 제외한다',()=>{
+  const photo={uri:'fixture',width:20,height:20};
+  const messages=[
+    {id:1,role:'user',offline:false,text:'다른 문제'},{id:2,role:'tutor',status:'complete',text:'다른 답변'},
+    {id:3,role:'user',offline:false,text:'삼각형 사진',photo},{id:4,role:'tutor',status:'complete',text:'A와 C의 기울기를 볼까요?'},
+    ...Array.from({length:6},(_,i)=>[
+      {id:5+2*i,role:'user',offline:false,text:'다음 질문'},
+      {id:6+2*i,role:'tutor',status:'complete',text:'다음 힌트'},
+    ]).flat(),
+  ];
+  const turns=withPreviousPhoto(sessionContext(messages,false),messages,17,()=> 'image','힌트');
+  assert.deepEqual(turns.map(t=>t.id),[3,4,7,8,9,10,11,12,13,14,15,16]);
+  assert.equal(turns[0].image,'image');
+  assert.equal(turns[1].content,'A와 C의 기울기를 볼까요?');
+});
+
+test('연습 도형은 본문 좌표와 일치하고 SVG 투영에서 두 축의 축척이 같다',()=>{
+  const rows=JSON.parse(fs.readFileSync(new URL('../src/practice/examples.json',import.meta.url),'utf8')).at(-1);
+  assert.equal(figure.figureReference('아래 그림과 같이'),true);
+  assert.equal(figure.figureReference('좌표평면에서 점 A의 위치를 확인하세요.'),false);
+  assert.equal(figure.readFigure(undefined,rows[0].body),null);
+  for(const row of rows) {
+    const shape=figure.readFigure(row.figure,row.body);
+    assert.ok(shape);
+    const {scale,project}=figure.figureLayout(shape);
+    const a=project({x:0,y:0}),b=project({x:1,y:1});
+    assert.ok(Math.abs(b.x-a.x-scale)<1e-8);
+    assert.ok(Math.abs(a.y-b.y-scale)<1e-8);
+    assert.equal(grading.localGrade(row,row.answer).status,'정답');
+    assert.equal(figure.readFigure(row.figure,row.body.replace('점 A(', '점 X(')),null);
+  }
 });
 
 

@@ -11,6 +11,8 @@ import * as store from './store';
 import { generate, grade } from './service';
 import type { Grade, Problem } from './grading';
 import { visibleResult } from './grading';
+import { figureReference, readFigure } from './figure';
+import { ProblemFigure } from './ProblemFigure';
 
 function Action({label,onPress,disabled=false}:{label:string;onPress:()=>void;disabled?:boolean}) {
   return <Pressable accessibilityRole="button" disabled={disabled} onPress={onPress}
@@ -67,6 +69,7 @@ type QuestionProps={item:store.Item;chat:ChatState;mock:number;index:number;busy
   run:(fn:()=>Promise<void>)=>Promise<void>;move:(n:number)=>void;tutor:Props['tutor']};
 function Question({item,chat,mock,index,busy,firstSubmitted,run,move,tutor}:QuestionProps){
   const p=JSON.parse(item.problem) as Problem;
+  const figure=readFigure(p.figure,p.body);
   const [value,setValue]=useState(item.draft),draft=useRef(item.draft),[history,showHistory]=useState(false);
   const attempts=store.attempts(item.id),last=attempts.find(a=>a.id===item.last_attempt);
   const result=visibleResult(p,item.submitted && last?JSON.parse(last.grade) as Grade:null,chat.canSolve);
@@ -86,6 +89,8 @@ function Question({item,chat,mock,index,busy,firstSubmitted,run,move,tutor}:Ques
   return <>
     <Text style={s.muted}>문제 {index+1} / 2 · {p.difficulty} · {p.kind}{mock?' · 모의 연습':''}</Text>
     <Text style={s.title}>{p.title}</Text><TutorAnswer text={p.body} streaming={false}/>
+    {figure ? <ProblemFigure figure={figure}/> : (p.diagram_required || figureReference(p.body)) &&
+      <Text style={s.muted}>이전에 저장된 그림을 표시할 수 없어요. 필요하면 새로운 유사 문제를 만들어 주세요.</Text>}
     {p.kind==='객관식'?p.choices.map(c=><Pressable key={c} accessibilityRole="radio" accessibilityLabel={c} accessibilityState={{checked:value===c}}
       disabled={!!result||blocked} style={[s.panel,c===value && s.selected]} onPress={()=>edit(c)}><View pointerEvents="none"><TutorAnswer text={c} streaming={false}/></View></Pressable>):
       <><TextInput accessibilityLabel="연습 답안" style={s.input} multiline editable={!result&&!busy} value={value}

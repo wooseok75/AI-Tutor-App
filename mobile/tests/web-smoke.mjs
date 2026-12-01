@@ -219,6 +219,28 @@ try {
   await evaluate('window.confirm=()=>true');
   await pressLabel('내 분수 복습 학습 기록 삭제');
   assert.equal(await evaluate(`!!document.querySelector('[aria-label="내 분수 복습 학습 기록 열기"]')`),false);
+  await selectTab('홈');
+  await pressLabel('힌트 모드로 시작');
+  await focus();
+  await command('Input.insertText',{text:'좌표평면 위 삼각형을 이등분하는 직선은 어떻게 구할까요?'});
+  await enter();
+  await text(/답변 다시 생성/);
+  await pressLabel('질문 1 복습 예정');
+  await pressLabel('질문 1 학습 기록 열기');
+  await click('유사 문제 2개 풀기');
+  const diagram=`[aria-label="문제 도형"] svg`;
+  await text(/문제 1 \/ 2 · 기본/);
+  assert.equal(await evaluate(`document.querySelector('${diagram}')?.getAttribute('viewBox')`),'0 0 420 280');
+  await click('다음 문제');
+  await text(/문제 2 \/ 2 · 기본/);
+  assert.equal(await evaluate(`document.querySelector('${diagram}')?.textContent.includes('C')`),true);
+  await command('Page.reload');
+  await text(/힌트 모드/);
+  await selectTab('학습 기록');
+  await pressLabel('좌표평면 위 삼각형을 이등분하는 직선은 어떻게 구할까요? 학습 기록 열기');
+  await click('유사 문제 2개 풀기');
+  await text(/문제 2 \/ 2 · 기본/);
+  assert.equal(await evaluate(`document.querySelector('${diagram}')?.textContent.includes('C')`),true);
   await click('마이페이지');
   if(process.env.TUTOR_EXPECT_CONNECTED==='1'){
     await text(/체험 코드를 입력하면/);
