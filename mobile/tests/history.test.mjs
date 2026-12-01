@@ -124,7 +124,7 @@ test('사진과 수정한 음성 질문부터 재실행·잠금·오답노트·�
   assert.ok(saved.messages[0].photo);assert.deepEqual(saved.messages[0].inputs,['text','voice','image']);
   assert.equal(sessionContext(saved.messages,true).length,4);
   assert.equal(noteModel.conceptCards(verified(saved.messages,saved.analyses))[0].name,'통분');
-  notes.saveNote('A');const note=notes.listNotes()[0];
+  notes.saveNote('A',1);const note=notes.listNotes()[0];
   const detail=d.moduleWith(repo,'notebook/detail.ts',{'react-native':{},'../services/transport':{},'./model':noteModel,'./store':notes});
   await detail.analyzeNote(note,true,false);assert.ok(notes.listNotes()[0].detail);
   const store=d.moduleWith(repo,'practice/store.ts',{'expo-crypto':{randomUUID}});
@@ -153,7 +153,7 @@ test('연습 생성, 재시작, 중복 채점, 도움과 복습 기록, 삭제�
   const notes=d.notebook(repo);
   repo.beginTurn('original',{id:1,text:'1/2+1/3',inputs:['text']},'힌트',true);
   repo.saveReply('original',2,'분모를 맞춰 보세요.','complete','힌트');
-  notes.saveNote('original');
+  notes.saveNote('original',1);
   const note=notes.listNotes()[0], summary=repo.summaries()[0];
   // 기존 v2 설치의 노트와 대화가 있는 상태에서 다시 부팅한다.
   d.sql().exec('DROP TABLE practice_attempts; DROP TABLE practice_problems; DROP TABLE practice_sets; PRAGMA user_version=2');
@@ -198,7 +198,11 @@ test('연습 생성, 재시작, 중복 채점, 도움과 복습 기록, 삭제�
   await service.grade({...essay,draft:ep.answer},ep,true,false,true);
   assert.equal(JSON.parse(store.attempts(essay.id)[0].grade).status,'부분 정답');
   d.notebook(repo).deleteNote(note.id);
-  assert.deepEqual(store.sets(note.id),[]);assert.deepEqual(store.attempts(item.id),[]);
+  assert.equal(d.notebook(repo).listNotes().length,0);
+  d.notebook(repo).saveNote('original',1);
+  assert.equal(d.notebook(repo).listNotes()[0].id,note.id);
+  assert.equal(store.sets(note.id).length,2);
+  assert.equal(store.attempts(item.id).length,1);
   assert.equal(repo.restore('original').messages.length,2);
 });
 test('객관식과 수식은 직접 채점하고 복잡한 조건이나 서술형은 보류한다',()=>{
@@ -221,7 +225,7 @@ test('객관식과 수식은 직접 채점하고 복잡한 조건이나 서술�
 test('서버 모의 생성·채점의 중복과 손상된 응답은 저장하지 않는다',async t=>{
   const d=device(t),repo=d.boot(),notes=d.notebook(repo);
   repo.beginTurn('S',{id:1,text:'분수',inputs:['text']},'힌트',false);
-  repo.saveReply('S',2,'분모를 맞춰요','complete','힌트');notes.saveNote('S');
+  repo.saveReply('S',2,'분모를 맞춰요','complete','힌트');notes.saveNote('S',1);
   const note=notes.listNotes()[0],summary=repo.summaries()[0],crypto={randomUUID};
   const store=d.moduleWith(repo,'practice/store.ts',{'expo-crypto':crypto});
   const pair=JSON.parse(fs.readFileSync(new URL('../src/practice/examples.json',import.meta.url),'utf8'))[1]
@@ -262,7 +266,7 @@ test('같은 개념을 한 카드로 읽고 반복 발화·오류 유형·분석
     return noteModel.conceptCards(verified(messages,analyses));
   }
   turn(1,fraction,{...difficulty,evidence:[evidence(1,fraction)]});
-  notes.saveNote('s');
+  notes.saveNote('s',1);
   turn(3,fraction,{...difficulty,suspected:[' 통분 '],confidence:'충분한 근거',
     evidence:[evidence(1,fraction),evidence(3,fraction)]});
   assert.equal(cards().length,1);
@@ -296,8 +300,8 @@ test('5단계 DB 업그레이드, 노트 저장·복원과 두 종류의 삭제'
   repo=d.boot();
   let notes=d.notebook(repo);
   assert.equal(repo.summaries()[0].title,'통분이 뭐야?');
-  assert.equal(d.sql().prepare('PRAGMA user_version').get().user_version,3);
-  notes.saveNote('session');notes.saveNote('session');
+  assert.equal(d.sql().prepare('PRAGMA user_version').get().user_version,4);
+  notes.saveNote('session',1);notes.saveNote('session',1);
   assert.equal(notes.listNotes().length,1);
   const {id}=notes.listNotes()[0];
   notes.review(id,'복습 완료');notes.star(id);notes.editNote(id,'내 제목','메모');
@@ -323,7 +327,7 @@ test('5단계 DB 업그레이드, 노트 저장·복원과 두 종류의 삭제'
   for (const term of ['내 제목','분수']) assert.equal(filterNotes(rows,term,'수학','복습 완료',true,'최근 복습순').length,1);
   assert.equal(filterNotes(rows,'','과학','','','오래된 순').length,0);
   notes.deleteNote(id);assert.equal(repo.restore('session').messages.length,4);
-  notes.saveNote('session'); repo.removeSessions('session'); assert.deepEqual(notes.listNotes(),[]);
+  notes.saveNote('session',1); repo.removeSessions('session'); assert.deepEqual(notes.listNotes(),[]);
 });
 test('상세 분석 서비스는 중복 호출을 막고 실패 시 이전 결과를 보존한다', async t=>{
   const d=device(t),repo=d.boot(),notes=d.notebook(repo);
@@ -331,7 +335,7 @@ test('상세 분석 서비스는 중복 호출을 막고 실패 시 이전 결�
   repo.saveReply('s',2,'통분부터 확인해요.','complete','힌트');
   const values=repo.restore('s').messages.map(m=>({id:m.id,role:m.role==='user'?'user':'assistant',content:m.text}));
   repo.saveAnalysis('s',2,learning.practiceAnalysis(values));
-  notes.saveNote('s');
+  notes.saveNote('s',1);
   const note=notes.listNotes()[0];
   let requests=0, fail=false;
   const fetch=async(url,options)=>{
@@ -353,11 +357,14 @@ test('상세 분석 서비스는 중복 호출을 막고 실패 시 이전 결�
   await api.analyzeNote(note,false,false);assert.equal(requests,1);
   repo.beginTurn('s',{id:3,text:'다시 풀어 볼게요',inputs:['text']},'힌트',false);
   repo.saveReply('s',4,'해 보세요.','complete','힌트');fail=true;
-  await assert.rejects(api.analyzeNote(note,false,false));
+  await api.analyzeNote(note,false,false);assert.equal(requests,1);
   assert.equal(notes.listNotes()[0].detail,cached.detail);
   assert.equal(notes.listNotes()[0].basis,2);
+  notes.cache(note.id,2,'stale',JSON.parse(cached.detail));
+  await assert.rejects(api.analyzeNote(note,false,false));
+  assert.equal(notes.listNotes()[0].detail,cached.detail);
   await api.analyzeNote(note,true,false);assert.equal(requests,2);
-  assert.equal(notes.listNotes()[0].basis,4);
+  assert.equal(notes.listNotes()[0].basis,2);
 });
 test('재실행, 분석 근거, 공유 사진과 세션별 삭제, 중단 복구',t=>{
   const d=device(t);
@@ -449,7 +456,7 @@ test('출제는 노트의 첫 문제와 그 사진만 사용하고 다른 문제
   turn(1,'분수 1/2+1/3');turn(3,'분모를 맞췄어요.');
   turn(5,'다른 문제',{uri:'data:image/jpeg;base64,YWJj',width:1,height:1});
   turn(7,'화학 결합');
-  notes.saveNote('A');const note=notes.listNotes()[0],summary=repo.summaries()[0];
+  notes.saveNote('A',1);const note=notes.listNotes()[0],summary=repo.summaries()[0];
   const store=d.moduleWith(repo,'practice/store.ts',{'expo-crypto':{randomUUID}});
   let sent;
   const fetch=async(url,opts)=>url.endsWith('/config')?{ok:true,json:async()=>({paid:false})}:
@@ -461,7 +468,7 @@ test('출제는 노트의 첫 문제와 그 사진만 사용하고 다른 문제
   await assert.rejects(service.generate(note,{...summary,id:'B'},false,false),/다시 열어/);
   await assert.rejects(service.generate(note,summary,false,false),/모의 검증 실패/);
   assert.equal(sent.image,null);assert.equal(sent.question,summary.title);
-  assert.deepEqual(sent.attempts,[{id:3,text:'분모를 맞췄어요.'}]);
+  assert.deepEqual(sent.attempts,[{id:1,text:'분수 1/2+1/3'}]);
   assert.deepEqual(store.sets(note.id),[]);
 });
 
@@ -473,7 +480,7 @@ test('마지막 사진·음성 질문 재생성은 기존 답변을 보호하고
   repo.beginTurn('s',{id:3,text:'수정한 음성 질문',inputs:['image','voice','text'],photo},'힌트',false);
   repo.saveReply('s',4,'기존 답변','complete','힌트');
   repo.saveAnalysis('s',4,{...learning.undecided(),review:['예전 개념']});
-  notes.saveNote('s');notes.cache(notes.listNotes()[0].id,4,'4/2',[]);
+  notes.saveNote('s',3);notes.cache(notes.listNotes()[0].id,4,'4/2',[]);
   let calls=0,finish,fail=false;
   async function streamChat(body,signal,delta){
     calls++;assert.equal(body.mode,'힌트');assert.equal(body.image,'YWJj');
@@ -531,4 +538,99 @@ test('웹 후속 질문에는 같은 실제 세션에서 가장 최근 사진 �
     [1,'문제 사진','encoded-photo'], [2,'어떤 길이를 구해야 할까요?',undefined],
     [3,'EF의 길이요.',undefined], [4,'EF를 포함하는 삼각형을 찾아 보세요.',undefined],
   ]);
+});
+
+
+test('한 대화의 여러 질문을 각각 저장하고 중복 저장·검색·사진·삭제를 분리한다',t=>{
+  const d=device(t),repo=d.boot(),notes=d.notebook(repo);
+  for(const [id,text,bytes] of [[1,'분수 1/2+1/3','YWJj'],[3,'영어 문장 분석','ZGVm']]){
+    repo.beginTurn('multi',{id,text,inputs:['text','image'],photo:{uri:'data:image/jpeg;base64,'+bytes,width:1,height:1}},'힌트',false);
+    repo.saveReply('multi',id+1,'답변 '+id,'complete','힌트');
+    repo.saveAnalysis('multi',id+1,{...learning.undecided(),subject:id===1?'수학':'영어',core:[id===1?'통분':'문장 구조']});
+    notes.saveNote('multi',id);notes.saveNote('multi',id);
+  }
+  assert.equal(notes.listNotes().length,2);
+  assert.throws(()=>notes.saveNote('multi',2));assert.throws(()=>notes.saveNote('multi',99));
+  assert.equal(repo.summaries().length,1);assert.equal(repo.summaries()[0].noteCount,2);
+  const second=notes.listNotes().find(n=>n.question===3),saved=repo.restore('multi');
+  const scoped=noteModel.noteContext(second,saved.messages,saved.analyses);
+  assert.deepEqual(scoped.messages.map(m=>m.id),[3,4]);assert.deepEqual(Object.keys(scoped.analyses),['4']);
+  const summary=noteModel.noteSummary(second,repo.summaries()[0],saved.messages,saved.analyses);
+  assert.equal(summary.title,'영어 문장 분석');assert.equal(summary.subject,'영어');
+  assert.equal(repo.photoPixels(scoped.messages[0].photo),'ZGVm');assert.equal(summary.thumbnail,scoped.messages[0].photo.uri);
+  assert.equal(filterNotes([{note:second,session:summary}],'문장 구조','','',false,'최근 저장순').length,1);
+  assert.equal(filterNotes([{note:second,session:summary}],'통분','','',false,'최근 저장순').length,0);
+  notes.deleteNote(second.id);assert.equal(repo.restore('multi').messages.length,4);assert.equal(repo.summaries()[0].noteCount,1);
+  repo.removeSessions('multi');assert.deepEqual(notes.listNotes(),[]);
+});
+
+test('v3 노트와 메모·즐겨찾기·연습·제출 기록을 질문별 v4로 손실 없이 이전한다',t=>{
+  const d=device(t);let repo=d.boot();
+  for(const id of [1,3]){
+    repo.beginTurn('legacy',{id,text:'문제 '+id,inputs:['text']},'힌트',true);
+    repo.saveReply('legacy',id+1,'설명','complete','힌트');
+  }
+  const sql=d.sql();sql.exec('PRAGMA foreign_keys=OFF; DROP TABLE wrong_notes;');
+  sql.exec(schema.schemaV2);
+  sql.exec("INSERT INTO wrong_notes(id,session,title,saved,memo,state,favorite,detail,revision) VALUES ('legacy-note','legacy','내 제목',100,'메모','복습 중',1,'[]','4/2'); PRAGMA user_version=3; PRAGMA foreign_keys=ON;");
+  const store=d.moduleWith(repo,'practice/store.ts',{'expo-crypto':{randomUUID}});
+  const examples=JSON.parse(fs.readFileSync(new URL('../src/practice/examples.json',import.meta.url),'utf8'))[0].map(p=>({...p,id:randomUUID()}));
+  const set=store.saveSet('legacy-note','기존 근거',examples,1),[item]=store.items(set);
+  store.submit(item,'내 답',{status:'오답',feedback:'다시 확인'});
+  repo=d.boot();const notes=d.notebook(repo),[note]=notes.listNotes();
+  assert.equal(note.id,'legacy-note');assert.equal(note.question,1);assert.equal(note.memo,'메모');assert.equal(note.title,'내 제목');
+  assert.equal(note.state,'복습 중');assert.equal(note.favorite,1);assert.equal(note.detail,'[]');
+  assert.equal(note.revision,'4/2');
+  assert.equal(d.sql().prepare('SELECT COUNT(*) n FROM practice_sets').get().n,1);
+  assert.equal(d.sql().prepare('SELECT COUNT(*) n FROM practice_problems').get().n,2);
+  assert.equal(d.sql().prepare('SELECT COUNT(*) n FROM practice_attempts').get().n,1);
+  assert.equal(d.sql().prepare('PRAGMA foreign_keys').get().foreign_keys,1);
+  assert.deepEqual(d.sql().prepare('PRAGMA foreign_key_check').all(),[]);
+  notes.saveNote('legacy',3);assert.equal(notes.listNotes().length,2);
+  notes.deleteNote(note.id);
+  assert.equal(notes.listNotes().length,1);assert.equal(repo.restore('legacy').messages.length,4);
+  assert.equal(d.sql().prepare('SELECT COUNT(*) n FROM practice_attempts').get().n,1);
+  notes.saveNote('legacy',1);
+  assert.equal(notes.listNotes().find(n=>n.question===1).id,'legacy-note');
+  d.sql().exec('ALTER TABLE wrong_notes DROP COLUMN archived');
+  repo=d.boot();
+  assert.equal(d.notebook(repo).listNotes().find(n=>n.question===1).id,'legacy-note');
+  assert.equal(d.sql().prepare('SELECT COUNT(*) n FROM practice_attempts').get().n,1);
+});
+
+test('두 번째 저장 문제 출제에 첫 문제의 텍스트·사진·분석·모의 여부가 섞이지 않는다',async t=>{
+  const d=device(t),repo=d.boot(),notes=d.notebook(repo);
+  for(const [id,text,bytes,offline] of [[1,'분수 1/2+1/3','YWJj',true],[3,'영어 문장 Birds fly.','ZGVm',false]]){
+    repo.beginTurn('mixed',{id,text,inputs:['text','image'],photo:{uri:'data:image/jpeg;base64,'+bytes,width:1,height:1}},'힌트',offline);
+    repo.saveReply('mixed',id+1,'답변','complete','힌트');
+    repo.saveAnalysis('mixed',id+1,{...learning.undecided(),subject:id===1?'수학':'영어',core:[id===1?'통분':'주어와 동사']});
+  }
+  notes.saveNote('mixed',3);const note=notes.listNotes()[0];
+  const store=d.moduleWith(repo,'practice/store.ts',{'expo-crypto':{randomUUID}});
+  let payload;
+  const fetch=async(url,options)=>url.endsWith('/config')?{ok:true,json:async()=>({paid:false})}:
+    (payload=JSON.parse(options.body),{ok:false,status:422,json:async()=>({detail:'전송 내용 검증 완료'})});
+  const key='EXPO_PUBLIC_API_BASE_URL',old=process.env[key];process.env[key]='http://test.invalid';
+  t.after(()=>{if(old===undefined)delete process.env[key];else process.env[key]=old;});
+  const service=d.moduleWith(repo,'practice/service.ts',{'react-native':{},'../services/transport':{fetch},'expo-crypto':{randomUUID},
+    '../notebook/model':noteModel,'./grading':grading,'./examples.json':[],'./store':store});
+  await assert.rejects(service.generate(note,repo.summaries()[0],false,false),/전송 내용 검증 완료/);
+  assert.equal(payload.question,'영어 문장 Birds fly.');assert.equal(payload.image,'ZGVm');
+  assert.ok(!JSON.stringify(payload).includes('통분'));assert.ok(!JSON.stringify(payload).includes('YWJj'));
+});
+
+test('웹 유료 연습 생성 확인을 취소하면 출제 요청과 저장을 수행하지 않는다',async t=>{
+  const d=device(t),repo=d.boot(),notes=d.notebook(repo);
+  repo.beginTurn('paid',{id:1,text:'분수 1/2+1/3',inputs:['text']},'힌트',false);
+  repo.saveReply('paid',2,'통분해요.','complete','힌트');notes.saveNote('paid',1);
+  const [note]=notes.listNotes(),store=d.moduleWith(repo,'practice/store.ts',{'expo-crypto':{randomUUID}});
+  const before=globalThis.window,old=process.env.EXPO_PUBLIC_API_BASE_URL;let confirms=0,posts=0;
+  globalThis.window={confirm:()=>{confirms++;return false;}};process.env.EXPO_PUBLIC_API_BASE_URL='http://test.invalid';
+  t.after(()=>{if(before===undefined)delete globalThis.window;else globalThis.window=before;
+    if(old===undefined)delete process.env.EXPO_PUBLIC_API_BASE_URL;else process.env.EXPO_PUBLIC_API_BASE_URL=old;});
+  const service=d.moduleWith(repo,'practice/service.ts',{'react-native':{Platform:{OS:'web'}},
+    '../services/transport':{fetch:async url=>{if(url.endsWith('/config'))return {ok:true,json:async()=>({paid:true})};posts++;throw Error('출제되면 안 됨');}},
+    'expo-crypto':{randomUUID},'../notebook/model':noteModel,'./grading':grading,'./examples.json':[],'./store':store});
+  await assert.rejects(service.generate(note,repo.summaries()[0],false,false),/취소/);
+  assert.equal(confirms,1);assert.equal(posts,0);assert.equal(store.sets(note.id).length,0);
 });

@@ -5,7 +5,7 @@ import type { Summary } from '../history/store';
 export const states = ['복습 전', '복습 중', '복습 완료'] as const;
 export type ReviewState = typeof states[number];
 export type Note = {
-  id: string; session: string; title: string; saved: number; reviewed: number | null;
+  id: string; session: string; question: number | null; title: string; saved: number; reviewed: number | null;
   state: ReviewState; memo: string; favorite: number; basis: number | null; revision: string | null;
   detail: string | null; generated: number | null; refreshed: number | null;
 };
@@ -16,8 +16,26 @@ export type Source = { id: number; role: 'user' | 'tutor'; text: string };
 export type Packet = { sources: Source[]; evidence: number[]; concepts: string[];
   observations: { ids:number[]; error_type:string; confidence:string }[] };
 
+// 선택한 학생 질문과 바로 뒤의 답변만 사용한다. 다른 문제·사진·분석은 섞지 않는다.
+export function noteContext(note: Pick<Note, 'question'>, messages: Message[], analyses: Record<number, LearningAnalysis>) {
+  const id = note.question ?? messages.find(m => m.role === 'user')?.id;
+  const question = messages.find(m => m.id === id && m.role === 'user');
+  const selected = question ? messages.filter(m => m.id === question.id || (m.id === question.id + 1 && m.role === 'tutor')) : [];
+  const scoped: Record<number, LearningAnalysis> = {};
+  if (question && analyses[question.id + 1]) scoped[question.id + 1] = analyses[question.id + 1];
+  return { messages: selected, analyses: scoped };
+}
+
+export function noteSummary(note: Note, session: Summary, messages: Message[], analyses: Record<number, LearningAnalysis>): Summary {
+  const scoped = noteContext(note, messages, analyses);
+  const first = scoped.messages[0], values = Object.values(scoped.analyses);
+  return { ...session, title: first?.text.trim().slice(0,80) || (first?.photo || first?.missingPhoto ? '사진 문제' : '저장된 문제'),
+    thumbnail: first?.photo?.uri ?? null, subject: values.at(-1)?.subject ?? '', unit: values.at(-1)?.unit ?? '',
+    concepts: values.flatMap(a => [...a.core, ...a.understood, ...a.suspected, ...a.review]).join(' ') };
+}
+
 export function revision(messages: Message[]) {
-  return [messages.at(-1)?.id ?? 0, messages.filter(m => m.role === 'tutor' && m.status === 'complete').length].join('/');
+  return ['q', messages.at(-1)?.id ?? 0, messages.filter(m => m.role === 'tutor' && m.status === 'complete').length].join('/');
 }
 // 분석이 인용한 문구가 실제 학생 발화에 남아 있는 경우만 근거로 표시한다.
 export function verified(messages: Message[], analyses: Record<number, LearningAnalysis>) {

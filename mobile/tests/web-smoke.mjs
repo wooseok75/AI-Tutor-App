@@ -65,17 +65,26 @@ try {
     assert.fail(JSON.stringify({pattern:String(pattern),body:await evaluate('document.body?.innerText'),errors}));
   }
   await command('Runtime.enable');await command('Log.enable');
+  if(process.env.TUTOR_EXPECT_CONNECTED==='1')
+    await command('Fetch.enable',{patterns:[{urlPattern:'https://*/demo/*'}]});
   if (process.env.TUTOR_MOBILE_VIEW==='1') {
     await command('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:2,mobile:true});
     await command('Emulation.setTouchEmulationEnabled',{enabled:true});
   }
   await command('Page.navigate',{url:origin});
-  await text(/텍스트로 질문/);
+  await text(/힌트 모드/);
   assert.equal(await evaluate('crossOriginIsolated'),true);
   const click=(label)=>evaluate('Array.from(document.querySelectorAll("[role=button],[role=tab],button")).find(el => el.textContent.includes('+JSON.stringify(label)+'))?.click()');
   assert.equal(await evaluate("document.body.innerText.includes('음성으로 질문하기')"),false);
-  await click('텍스트로 질문');
+  await evaluate(`document.querySelector('[aria-label="힌트 모드로 시작"]').click()`);
   await text(/수식 예시 입력/);
+  const pressLabel=label=>evaluate(`document.querySelector(${JSON.stringify('[aria-label='+JSON.stringify(label)+']')})?.click()`);
+  const selectTab=label=>evaluate(`Array.from(document.querySelectorAll('[role="tab"]')).find(el=>el.textContent.trim()===${JSON.stringify(label)})?.click()`);
+  await pressLabel('답변 모드 선택');
+  await pressLabel('풀이 모드 선택');
+  await text(/풀이가 궁금한 문제/);
+  await pressLabel('답변 모드 선택');
+  await pressLabel('힌트 모드 선택');
   const input = '[aria-label="질문 입력"]';
   const focus = () => evaluate('document.querySelector('+JSON.stringify(input)+').focus()');
   const enter = async (modifiers=0) => {
@@ -84,8 +93,11 @@ try {
   };
   await focus();
   await enter();
+  // RN Web에서 Enter 뒤 예정된 포커스 해제가 다음 입력으로 넘어가지 않게 기다린다.
+  await wait(80);
   assert.equal(await evaluate("document.body.innerText.includes('오답노트에 저장')"),false);
   await click('수식 예시 입력');
+  assert.equal(await evaluate('document.querySelector('+JSON.stringify(input)+').value'),'수식 예시');
   await focus();
   await enter(8);
   assert.equal(await evaluate('document.querySelector('+JSON.stringify(input)+').value.endsWith("\\n")'),true);
@@ -94,6 +106,8 @@ try {
       JSON.stringify({key:'Enter',bubbles:true,cancelable:true,...event})+'))'),true);
   }
   assert.equal(await evaluate("document.body.innerText.includes('오답노트에 저장')"),false);
+  assert.equal(await evaluate('document.activeElement?.getAttribute("aria-label")'),'질문 입력');
+  assert.equal(await evaluate('document.querySelector(\'[aria-label="질문 전송"]\').getAttribute("aria-disabled")'),null);
   await enter();
   await enter();
   await text(/오답노트에 저장/);
@@ -104,7 +118,7 @@ try {
   assert.equal(await evaluate("(()=>{const frame=document.querySelector('iframe');return frame.clientHeight >= frame.contentDocument.querySelector('main').scrollHeight})()"),true);
   await command('Page.reload');
   await text(/수식 예시/);
-  await click('텍스트로 질문');
+  await evaluate(`document.querySelector('[aria-label="힌트 모드로 시작"]').click()`);
   await text(/파일을 끌어 놓거나/);
   await wait(150);
   const makeFile = `(width,color)=>{
@@ -152,15 +166,32 @@ try {
   assert.equal(await evaluate(`!!document.querySelector('[aria-label="음성 질문 녹음"]')`),false);
   await text(/답변 다시 생성/);
   await click('오답노트에 저장');
-  await text(/오답노트에 저장됨/);
+  await text(/저장됨 · 오답노트 열기/);
   await command('Page.reload');
   await text(/사진 문제/);
   await click('사진 문제');
-  await text(/오답노트에 저장됨/);
+  await text(/저장됨 · 오답노트 열기/);
   await imageWidth(62);
+  await focus();
+  await command('Input.insertText',{text:'1/2+1/3=2/5'});
+  await enter();
+  await text(/1\/2\+1\/3=2\/5/);
+  await text(/답변 다시 생성/);
+  await pressLabel('질문 2 오답노트에 저장');
+  await selectTab('오답노트');
+  await text(/내가 고른 문제만 다시 보기/);
+  assert.ok(await evaluate(`!!document.querySelector('[aria-label="사진 문제 오답노트 열기"]')`));
+  assert.ok(await evaluate(`!!document.querySelector('[aria-label="1/2+1/3=2/5 오답노트 열기"]')`));
+  await pressLabel('1/2+1/3=2/5 오답노트 열기');
+  await click('유사 문제 2개 풀기');
+  await text(/문제 1 \/ 2.*모의 연습/);
+  await click('‹ 오답노트');
+  await click('‹ 목록');
+  await evaluate('window.confirm=()=>true');
+  await pressLabel('1/2+1/3=2/5 오답노트 삭제');
+  assert.equal(await evaluate(`!!document.querySelector('[aria-label="1/2+1/3=2/5 오답노트 열기"]')`),false);
   await click('마이페이지');
   if(process.env.TUTOR_EXPECT_CONNECTED==='1'){
-    await command('Fetch.enable',{patterns:[{urlPattern:'https://*/demo/*'}]});
     await text(/체험 코드를 입력하면/);
     async function submitCode(code) {
       await evaluate('document.querySelector(\'[aria-label="체험 접속 코드"]\').focus()');
@@ -179,8 +210,8 @@ try {
     await click('AI 과외 시작하기');
     await text(/서버 연결 모드/);
     await command('Page.reload');
-    await text(/텍스트로 질문/);
-    await click('텍스트로 질문');
+    await text(/힌트 모드/);
+    await evaluate(`document.querySelector('[aria-label="힌트 모드로 시작"]').click()`);
     await text(/서버 연결 모드/);
     await click('마이페이지');
     await evaluate("Object.keys(localStorage).filter(key=>key.startsWith('tutor.demo.session.v1:')).forEach(key=>localStorage.setItem(key,JSON.stringify({token:'fixture-token',expires:1})))");
@@ -203,7 +234,7 @@ try {
   await click('PIN 등록');
   await text(/설정을 저장했어요/);
   await command('Page.reload');
-  await text(/텍스트로 질문/);
+  await text(/힌트 모드/);
   await click('마이페이지');
   await click('학부모 설정');
   await text(/PIN 변경/);

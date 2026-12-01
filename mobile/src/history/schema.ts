@@ -53,3 +53,26 @@ CREATE TABLE practice_attempts (
  tutor TEXT REFERENCES learning_sessions(id) ON DELETE SET NULL, UNIQUE(problem,response,helped)
 );
 PRAGMA user_version=3;`;
+
+// 세션 단위 UNIQUE를 질문 단위 UNIQUE로 바꾼다. 노트 ID는 그대로 두어 연습·제출 기록을 보존한다.
+// 호출자는 트랜잭션 밖에서 foreign_keys를 끄고, 완료 직후 다시 켜야 한다.
+export const schemaV4 = `
+CREATE TABLE wrong_notes_v4 (
+  id TEXT PRIMARY KEY NOT NULL DEFAULT (lower(hex(randomblob(16)))),
+  session TEXT NOT NULL REFERENCES learning_sessions(id) ON DELETE CASCADE,
+  question INTEGER,
+  title TEXT NOT NULL DEFAULT '', saved INTEGER NOT NULL, reviewed INTEGER,
+  state TEXT NOT NULL DEFAULT '복습 전' CHECK(state IN ('복습 전','복습 중','복습 완료')),
+  memo TEXT NOT NULL DEFAULT '', favorite INTEGER NOT NULL DEFAULT 0,
+  detail TEXT, basis INTEGER, revision TEXT, generated INTEGER, refreshed INTEGER,
+  archived INTEGER NOT NULL DEFAULT 0,
+  UNIQUE(session,question),
+  FOREIGN KEY(session,question) REFERENCES messages(session,id) ON DELETE CASCADE
+);
+INSERT INTO wrong_notes_v4(id,session,question,title,saved,reviewed,state,memo,favorite,detail,basis,revision,generated,refreshed)
+  SELECT id,session,(SELECT MIN(m.id) FROM messages m WHERE m.session=n.session AND m.role='user'),
+    title,saved,reviewed,state,memo,favorite,detail,basis,revision,generated,refreshed FROM wrong_notes n;
+DROP TABLE wrong_notes;
+ALTER TABLE wrong_notes_v4 RENAME TO wrong_notes;
+CREATE INDEX wrong_notes_session ON wrong_notes(session);
+PRAGMA user_version=4;`;

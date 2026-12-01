@@ -20,16 +20,17 @@ export function Recent({chat,open,all}:{chat:ChatState;open(id:string):void;all(
     {!chat.items.length && <Text style={s.info}>첫 질문을 보내면 여기에 저장돼요.</Text>}
     {chat.items.slice(0,3).map(item=><Row key={item.id} item={item} open={()=>open(item.id)}/>)}</View>;
 }
-export function History({chat,open,close,openNote}:{chat:ChatState;open(id:string):void;close():void;openNote(id:string):void}) {
+export function History({chat,open,close}:{chat:ChatState;open(id:string):void;close():void}) {
   const [query,setQuery]=useState(''), [subject,setSubject]=useState(''), [editing,edit]=useState(''), [name,setName]=useState('');
   const items=chat.items.filter(i=>(!subject||i.subject===subject) && (i.title+' '+i.concepts).toLowerCase().includes(query.trim().toLowerCase()));
   function confirmDelete(id?:string) {
-    const linked=id ? chat.items.some(i=>i.id===id && i.noteId) : chat.notes.length>0;
+    const linked=chat.items.some(i=>i.noteId && (!id || i.id===id));
     Alert.alert(id?'이 학습 기록을 삭제할까요?':'전체 학습 기록을 삭제할까요?', (linked?'연결된 오답노트와 메모도 함께 삭제돼요. ':'')+'대화·분석과 더 이상 사용하지 않는 문제 사진이 삭제돼요. 복구할 수 없어요.', [
       {text:'취소',style:'cancel'},{text:id?'삭제':'전체 삭제',style:'destructive',onPress:()=>chat.remove(id)}]);
   }
   return <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={s.page}>
     <View style={s.bar}><Text accessibilityRole="header" style={s.heading}>학습 기록</Text><Action label="닫기" press={close}/></View>
+    <Text style={s.info}>대화를 열고 질문 아래 ☆ 버튼으로 문제를 골라 저장하세요.</Text>
     <TextInput accessibilityLabel="제목 및 개념 검색" placeholder="제목 또는 개념 검색" value={query} onChangeText={setQuery} style={s.input}/>
     <View style={s.actions}>{['',...new Set(chat.items.map(i=>i.subject).filter(Boolean))].map(v=>
       <Action key={v} label={(subject===v?'✓ ':'')+(v||'전체 과목')} press={()=>setSubject(v)}/>)}</View>
@@ -39,7 +40,7 @@ export function History({chat,open,close,openNote}:{chat:ChatState;open(id:strin
         <Action label={editing===item.id?'제목 저장':'제목 수정'} press={()=>{if(editing===item.id){if(name.trim()){chat.rename(item.id,name);edit('');}}else{edit(item.id);setName(item.title);}}}/>
         <Action label={item.solved?'학습 중으로':'해결 완료로'} press={()=>chat.markSolved(item.id,!item.solved)}/>
         <Action label="삭제" press={()=>confirmDelete(item.id)}/>
-        <Action label={item.noteId?'오답노트에 저장됨 · 열기':'오답노트에 저장'} press={()=>item.noteId?openNote(item.noteId):chat.saveNote(item.id)}/>
+        <Action label={item.noteCount ? `저장한 문제 ${item.noteCount}개 · 대화 열기` : '문제 골라 저장하기'} press={()=>open(item.id)}/>
       </View></View>)}
     {!items.length && <Text style={s.info}>표시할 학습 기록이 없어요.</Text>}
     {!!chat.items.length && <Action label="전체 학습 기록 삭제" press={()=>confirmDelete()}/>}

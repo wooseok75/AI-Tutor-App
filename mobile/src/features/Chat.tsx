@@ -1,4 +1,4 @@
-import { type ComponentRef, useRef, useState } from 'react';
+import { type ComponentRef, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Alert, Keyboard, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { color, Icon, IconButton } from '../components/ui';
 import { TutorAnswer } from '../components/TutorAnswer';
@@ -11,14 +11,24 @@ import { useVoice } from './voice/useVoice';
 
 export function Chat({ chat, voiceEntry, history, openNote }: { chat: ChatState; voiceEntry: boolean; history():void; openNote(id:string):void }) {
   const web = Platform.OS==='web';
-  useImageTransfer(chat.status==='idle' && !chat.picking, chat.attachImage);
+  useImageTransfer(chat.status==='idle' && !chat.picking && !chat.photoCandidate, chat.attachImage);
   const voice = useVoice(chat.offline, chat.failNext, () => chat.setFailNext(false), chat.addTranscript);
   const voiceBusy = voice.stage !== 'idle';
   const list = useRef<ComponentRef<typeof ScrollView>>(null);
   const [inputHeight, setInputHeight] = useState(44);
   const scrollToLatest = () => list.current?.scrollToEnd({ animated: false });
   const { status, messages } = chat;
-  const enabled = status === 'idle' && !voiceBusy && chat.draft.length <= 3900 && !chat.picking && (!!chat.draft.trim() || !!chat.photo);
+  const questionNotes = new Map(chat.notes.filter(n=>n.session===chat.current?.id).map(n=>[n.question,n]));
+  let questionNumber = 0;
+  const [modeOpen, setModeOpen] = useState(false);
+  const modeDisabled = status === 'loading' || voiceBusy || chat.picking || !!chat.photoCandidate;
+  useEffect(() => { setModeOpen(false); }, [modeDisabled, chat.current?.id]);
+  function chooseMode(mode: ChatState['mode']) {
+    if (modeDisabled || (mode === '풀이' && !chat.canSolve)) return;
+    chat.setMode(mode);
+    setModeOpen(false);
+  }
+  const enabled = status === 'idle' && !voiceBusy && chat.draft.length <= 3900 && !chat.picking && !chat.photoCandidate && (!!chat.draft.trim() || !!chat.photo);
   function send() {
     if (!enabled) return;
     chat.send();
@@ -32,23 +42,47 @@ export function Chat({ chat, voiceEntry, history, openNote }: { chat: ChatState;
     } else chat.reset();
   }
   return <View style={s.flex}>
-    <View style={s.header}><View style={s.flex}><Text numberOfLines={1} style={s.title}>{chat.current?.title || '새 학습'}</Text><Text style={s.caption}>{chat.mode === '풀이' ? '풀이 모드' : 'AI 과외 모드'} · {chat.offline ? '기기 내 모의 대화' : '서버 연결 모드'}</Text></View>
+    <View style={s.header}><View style={s.flex}>
+      <Text numberOfLines={1} style={s.title}>{chat.current?.title || '새 학습'}</Text>
+      <View style={s.modeLine}>
+        <Pressable accessibilityRole="button" accessibilityLabel="답변 모드 선택"
+          accessibilityState={{ expanded: modeOpen, disabled: modeDisabled }} disabled={modeDisabled}
+          onPress={() => setModeOpen(value => !value)}
+          style={({ pressed }) => [s.modeTrigger, (pressed || modeDisabled) && { opacity: 0.55 }]}>
+          <Text style={s.selectedText}>{chat.mode === '풀이' ? '풀이 모드' : '힌트 모드'}</Text>
+          <Icon name={modeOpen ? 'chevronUp' : 'chevronDown'} size={18} />
+        </Pressable>
+        <Text style={s.caption}>{chat.offline ? '기기 내 모의 대화' : '서버 연결 모드'}</Text>
+      </View>
+    </View>
       <IconButton name="book" label="학습 기록" onPress={history}/>
-      <Pressable accessibilityRole="button" accessibilityLabel="채팅 더보기" disabled={status === 'loading'} style={s.choice} onPress={() =>
-        Alert.alert('답변 모드', chat.canSolve ? '다음 질문에 사용할 모드를 선택하세요.' : '풀이 모드를 사용하려면 마이페이지의 학부모 설정을 확인해 주세요.', [
-          { text: '취소', style: 'cancel' }, { text: 'AI 과외 모드', onPress: () => chat.setMode('힌트') },
-          ...(chat.canSolve ? [{ text: '풀이 모드', onPress: () => chat.setMode('풀이') }] : []),
-        ])}><Text style={s.selectedText}>더보기</Text></Pressable>
       <IconButton name="plus" label="새 학습 시작" disabled={voiceBusy} onPress={newChat} /></View>
-    {chat.current && <Pressable style={s.choice} accessibilityRole="button" onPress={()=>{
-      const item=chat.current!;
-      if (item.noteId) openNote(item.noteId); else chat.saveNote(item.id);
-    }}><Text accessibilityLiveRegion="polite" style={s.selectedText}>{chat.current.noteId?'오답노트에 저장됨 · 열기':'오답노트에 저장'}</Text></Pressable>}
+    {modeOpen && <View style={s.modeMenu}>
+      <Pressable accessibilityRole="button" accessibilityLabel="힌트 모드 선택"
+        accessibilityState={{ selected: chat.mode === '힌트', disabled: modeDisabled }} disabled={modeDisabled}
+        onPress={() => chooseMode('힌트')} style={[s.modeOption, chat.mode === '힌트' && s.active]}>
+        <View style={s.flex}><Text style={s.selectedText}>힌트 모드</Text><Text style={s.caption}>힌트를 받으며 한 단계씩 풀어요.</Text></View>
+        {chat.mode === '힌트' && <Text style={s.selectedText}>선택됨</Text>}
+      </Pressable>
+      <Pressable accessibilityRole="button" accessibilityLabel="풀이 모드 선택"
+        accessibilityState={{ selected: chat.mode === '풀이', disabled: modeDisabled || !chat.canSolve }}
+        disabled={modeDisabled || !chat.canSolve} onPress={() => chooseMode('풀이')}
+        style={[s.modeOption, chat.mode === '풀이' && s.active, !chat.canSolve && { opacity: 0.55 }]}>
+        <View style={s.flex}><Text style={s.selectedText}>풀이 모드</Text><Text style={s.caption}>문제의 풀이 과정을 확인해요.</Text></View>
+        {chat.mode === '풀이' && <Text style={s.selectedText}>선택됨</Text>}
+      </Pressable>
+      {!chat.canSolve && <Text style={s.caption}>풀이 모드는 마이페이지의 학부모 설정에서 허용해 주세요.</Text>}
+    </View>}
+    {!!messages.length && <View style={s.saveGuide}><Icon name="book" size={16}/><Text style={s.caption}>다시 풀고 싶은 질문 아래 ☆ 버튼을 눌러 저장하세요.</Text></View>}
     <ScrollView ref={list} style={s.flex} contentContainerStyle={s.thread} keyboardShouldPersistTaps="handled" onLayout={scrollToLatest} onContentSizeChange={scrollToLatest}>
-      {!messages.length && <View style={s.intro}><Icon name="spark" size={30} /><Text style={s.introTitle}>어디에서 막혔나요?</Text><Text style={s.body}>문제를 입력하거나 문제 사진을 첨부해 보세요.</Text></View>}
+      {!messages.length && <View style={s.intro}><Icon name={chat.mode==='풀이'?'pen':'spark'} size={30} /><Text style={s.introTitle}>{chat.mode==='풀이'?'풀이가 궁금한 문제를 보내주세요.':'어디에서 막혔나요?'}</Text><Text style={s.body}>{chat.mode==='풀이'?'문제의 핵심과 풀이 과정을 차례로 설명해 드려요.':'정답에 다가가도록 한 단계씩 힌트를 드려요.'}</Text><Text style={s.caption}>사진 첨부와 글 입력을 모두 사용할 수 있어요.</Text></View>}
       {!messages.length && chat.offline && <Pressable accessibilityRole="button" onPress={() => chat.setDraft(previewQuestion)} style={s.choice}><Text style={s.selectedText}>수식 예시 입력</Text></Pressable>}
-      {messages.map(m => <View key={m.id} style={[s.bubble, m.role === 'user' ? s.mine : [s.theirs, { width: '92%' }]]}>
-        <Text style={[s.caption, m.role === 'user' && s.light]}>{m.role === 'user' ? '나' : 'AI 튜터'}</Text>
+      {messages.map(m => {
+        const note=m.role==='user' ? questionNotes.get(m.id) : undefined;
+        const number=m.role==='user' ? ++questionNumber : questionNumber;
+        return <View key={m.id} style={[s.message,m.role==='user' && s.userMessage]}>
+        <View style={[s.bubble, m.role === 'user' ? s.mine : s.theirs]}>
+        <Text style={[s.caption, m.role === 'user' && s.light]}>{m.role === 'user' ? `질문 ${number} · 나` : 'AI 튜터'}</Text>
         {m.photo && <PhotoPreview photo={m.photo} />}
         {m.photo && m.offline===chat.offline && <Pressable accessibilityRole="button"
           onPress={()=>chat.selectPhotoId(m.id)}><Text style={s.light}>이 사진으로 추가 질문</Text></Pressable>}
@@ -62,7 +96,15 @@ export function Chat({ chat, voiceEntry, history, openNote }: { chat: ChatState;
           <Pressable accessibilityRole="button" onPress={chat.regenerate}><Text style={s.selectedText}>답변 다시 생성</Text></Pressable>}
         {chat.analyses[m.id]?.confidence === '충분한 근거' && !!chat.analyses[m.id].review[0] &&
           <Text style={s.caption}>다시 살펴볼 개념 · {chat.analyses[m.id].review[0]}</Text>}
-      </View>)}
+        </View>
+        {m.role==='user' && chat.current && <Pressable accessibilityRole="button"
+          accessibilityLabel={`질문 ${number} ${note?'저장한 오답노트 열기':'오답노트에 저장'}`}
+          accessibilityState={{disabled:!!chat.storageError}} disabled={!!chat.storageError}
+          onPress={()=>{if(note) openNote(note.id); else if(chat.current) chat.saveNote(chat.current.id,m.id);}}
+          style={({pressed})=>[s.bookmark,note && s.savedBookmark,pressed && {opacity:0.65}]}>
+          <Text accessibilityLiveRegion="polite" style={s.selectedText}>{note?'★ 저장됨 · 오답노트 열기':'☆ 오답노트에 저장'}</Text>
+        </Pressable>}
+      </View>;})}
       {status === 'loading' && <View style={s.inline}><ActivityIndicator color={color.blue} /><Text accessibilityLiveRegion="polite" style={s.caption}>{chat.phase}</Text><Pressable accessibilityRole="button" style={s.choice} onPress={chat.cancel}><Text style={s.selectedText}>생성 취소</Text></Pressable></View>}
       {status === 'error' && <View style={s.theirs}><Text accessibilityLiveRegion="polite" style={s.body}>{chat.error}</Text><Pressable accessibilityRole="button" onPress={chat.retry} style={s.choice}><Text style={s.selectedText}>다시 시도</Text></Pressable><Pressable accessibilityRole="button" onPress={chat.cancel} style={s.choice}><Text style={s.caption}>닫기</Text></Pressable></View>}
     </ScrollView>
@@ -77,7 +119,7 @@ export function Chat({ chat, voiceEntry, history, openNote }: { chat: ChatState;
       {chat.draft.length > 3900 && <Text style={s.caption}>전송하려면 질문을 3,900자 이내로 줄여 주세요.</Text>}
       {chat.picking && <Text style={s.caption}>사진 준비 중…</Text>}
       {!web && chat.photoCandidate && <PhotoPreview photo={chat.photoCandidate} initialEdit onEdit={chat.confirmPhoto} onCancel={chat.cancelPhotoEdit}/>}
-      {chat.photo && <View style={s.inline}><View style={s.flex}>{web ? <PhotoPreview photo={chat.photo} /> : <PhotoPreview photo={chat.photo} original={chat.originalPhoto??chat.photo} onEdit={chat.confirmPhoto} />}</View><IconButton name="image" label="사진 다시 선택" disabled={chat.picking} onPress={chat.choosePhoto} /><IconButton name="close" label="첨부 삭제" onPress={chat.clearPhoto} /></View>}
+      {chat.photo && <View style={s.inline}><View style={s.flex}>{web ? <PhotoPreview photo={chat.photo} /> : <PhotoPreview photo={chat.photo} original={chat.originalPhoto??chat.photo} onEdit={chat.confirmPhoto} />}</View><IconButton name="image" label="사진 다시 선택" disabled={chat.picking || !!chat.photoCandidate} onPress={chat.choosePhoto} /><IconButton name="close" label="첨부 삭제" onPress={chat.clearPhoto} /></View>}
       <View style={s.inputRow}><IconButton name="image" label="문제 사진 첨부" disabled={chat.picking || voiceBusy} onPress={chat.choosePhoto} />
         {!web && <IconButton name={voice.stage === 'recording' ? 'stop' : 'mic'} primary={voice.stage === 'recording'}
           label={voice.stage === 'recording' ? '녹음 종료' : '음성 질문 녹음'} disabled={(voiceBusy && voice.stage !== 'recording') || status !== 'idle' || chat.picking}
@@ -95,10 +137,17 @@ export function Chat({ chat, voiceEntry, history, openNote }: { chat: ChatState;
 }
 const s = StyleSheet.create({
   flex: { flex: 1 }, header: { paddingHorizontal: 20, paddingVertical: 10, flexDirection: 'row', alignItems: 'center', borderBottomWidth: 1, borderColor: color.line },
-  title: { color: color.ink, fontSize: 22, fontWeight: '800' }, caption: { color: color.muted, fontSize: 13 }, thread: { padding: 16, gap: 14 },
+  modeLine: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', columnGap: 8 },
+  modeTrigger: { minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 4, paddingRight: 6 },
+  modeMenu: { marginHorizontal: 16, marginVertical: 8, padding: 8, gap: 4, borderWidth: 1, borderColor: color.line, borderRadius: 16, backgroundColor: color.paper },
+  modeOption: { minHeight: 52, flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 12, paddingVertical: 8, borderRadius: 10 },
+  title: { color: color.ink, fontSize: 22, fontWeight: '800' }, caption: { color: color.muted, fontSize: 13, lineHeight:20, flexShrink:1 }, thread: { padding: 16, gap: 18 },
   intro: { padding: 20, gap: 9, backgroundColor: color.pale, borderRadius: 20 }, introTitle: { color: color.ink, fontWeight: '700', fontSize: 22 },
-  body: { fontSize: 16, lineHeight: 24, color: color.ink }, bubble: { padding: 14, gap: 6, borderRadius: 17, maxWidth: '92%' },
-  mine: { backgroundColor: color.blue, alignSelf: 'flex-end' }, theirs: { backgroundColor: '#F2F5FA', alignSelf: 'flex-start', borderRadius: 17, padding: 14 }, light: { color: '#fff' },
+  body: { fontSize: 16, lineHeight: 25, color: color.ink }, message:{alignItems:'flex-start',gap:5},userMessage:{alignItems:'flex-end'},
+  bubble: { padding: 16, gap: 8, borderRadius: 17, maxWidth: '94%' },
+  mine: { backgroundColor: color.blue }, theirs: { backgroundColor: '#F2F5FA', alignSelf: 'flex-start', borderRadius: 17, padding: 16, width:'94%' }, light: { color: '#fff' },
+  bookmark:{minHeight:44,justifyContent:'center',paddingHorizontal:12,paddingVertical:8,borderRadius:11,borderWidth:1,borderColor:color.line,backgroundColor:color.paper},
+  savedBookmark:{backgroundColor:color.pale,borderColor:'#ADC4F3'},saveGuide:{paddingHorizontal:18,paddingVertical:8,flexDirection:'row',alignItems:'center',gap:7,backgroundColor:color.canvas},
   composer: { borderTopWidth: 1, borderColor: color.line, paddingHorizontal: 12, paddingVertical: 5, gap: 4 }, inline: { flexDirection: 'row', gap: 8, alignItems: 'center' },
   choice: { paddingVertical: 9, paddingHorizontal: 12, borderRadius: 15 }, active: { backgroundColor: color.pale }, selectedText: { color: color.blue, fontWeight: '700', fontSize: 13 },
   inputRow: { flexDirection: 'row', alignItems: 'flex-end', gap: 6 }, input: { flex: 1, minHeight: 44, maxHeight: 100, backgroundColor: '#F4F6FA', borderRadius: 14, paddingHorizontal: 12, paddingVertical: 10, fontSize: 16, color: color.ink },

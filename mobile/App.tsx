@@ -16,6 +16,7 @@ import { devicePolicy } from './src/features/parental/devicePolicy';
 import { PinError, type Action, type PolicyView } from './src/features/parental/policy';
 
 import { revokeTutorConsent, tutorApproved } from './src/services/tutorConsent';
+import type { Mode } from './src/features/mockTutor';
 
 function TutorConsentSetting({ onRevoke }: { onRevoke(): void }) {
   const read = () => { try { return tutorApproved(); } catch { return null; } };
@@ -96,10 +97,11 @@ function TutorApp() {
     });
     return () => back.remove();
   }, [tab, showHistory, noteId]);
-  function start(photo: boolean, draft?: string) {
+  function start(mode: Mode, draft?: string) {
+    if (mode === '풀이' && !chat.canSolve) return;
     chat.reset();
+    chat.setMode(mode);
     setVoiceEntry(false);
-    if (photo) chat.choosePhoto();
     if (draft) chat.setDraft(draft);
     setTab('chat');
   }
@@ -109,8 +111,8 @@ function TutorApp() {
     <SafeAreaView style={s.frame} edges={keyboard && tab === 'chat' ? ['top', 'left', 'right'] : ['top', 'bottom', 'left', 'right']}>
       {!!chat.demoNotice && <Text accessibilityLiveRegion="polite" style={s.body}>{chat.demoNotice}</Text>}
       {!!chat.storageError && <Text accessibilityRole="button" onPress={chat.refresh} style={s.body}>{chat.storageError} · 다시 확인</Text>}
-      {showHistory && <History chat={chat} open={resume} openNote={openNote} close={()=>setShowHistory(false)}/>}
-      {!showHistory && tab === 'home' && <Home start={start} voice={() => { chat.reset(); setVoiceEntry(true); setTab('chat'); }}>
+      {showHistory && <History chat={chat} open={resume} close={()=>setShowHistory(false)}/>}
+      {!showHistory && tab === 'home' && <Home start={start} canSolve={chat.canSolve} voice={() => { chat.reset(); setVoiceEntry(true); setTab('chat'); }}>
         <Recent chat={chat} open={resume} all={()=>setShowHistory(true)}/></Home>}
       {!showHistory && tab === 'chat' && <Chat chat={chat} voiceEntry={voiceEntry} openNote={openNote} history={()=>setShowHistory(true)} />}
       {!showHistory && tab==='book' && <Notebook chat={chat} id={noteId} open={openNote} close={()=>setNoteId(null)} resume={resume}

@@ -1,7 +1,7 @@
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import Svg, { Path } from 'react-native-svg';
 
-export const color = { ink: '#152642', muted: '#536680', blue: '#2459CF', pale: '#EDF3FF', line: '#DCE4EF', paper: '#FFFFFF' };
+export const color = { ink: '#152642', muted: '#4D6079', blue: '#2459CF', pale: '#EDF3FF', line: '#D5DEEB', paper: '#FFFFFF', canvas: '#F7F9FD' };
 const paths = {
   home: 'M3 10 12 3l9 7v10h-6v-7H9v7H3z',
   chat: 'M4 4h16v13H9l-5 4z M8 9h8 M8 13h5',
@@ -17,6 +17,10 @@ const paths = {
   stop: 'M6 6h12v12H6z',
   spark: 'm12 2 2.8 7.2L22 12l-7.2 2.8L12 22l-2.8-7.2L2 12l7.2-2.8z',
   close: 'm6 6 12 12 M18 6 6 18',
+  chevronDown: 'm6 9 6 6 6-6',
+  chevronUp: 'm6 15 6-6 6 6',
+  trash: 'M3 6h18 M9 6V3h6v3 M5 6l1 15h12l1-15 M10 10v7 M14 10v7',
+  lock: 'M5 10h14v11H5z M8 10V7a4 4 0 0 1 8 0v3 M12 14v3',
 } as const;
 export type Glyph = keyof typeof paths;
 export function Icon({ name, tint = color.blue, size = 22 }: { name: Glyph; tint?: string; size?: number }) {
@@ -40,7 +44,7 @@ export function TabBar({ tab, select }: { tab: Tab; select: (t: Tab) => void }) 
 }
 const s = StyleSheet.create({
   iconButton: { minWidth: 44, minHeight: 44, borderRadius: 14, alignItems: 'center', justifyContent: 'center', backgroundColor: color.pale },
-  bar: { flexDirection: 'row', borderTopWidth: StyleSheet.hairlineWidth, borderColor: color.line, paddingVertical: 5 },
-  tab: { flex: 1, alignItems: 'center', gap: 3, paddingVertical: 3 },
+  bar: { flexDirection: 'row', borderTopWidth: 1, borderColor: color.line, paddingVertical: 6, backgroundColor:color.paper },
+  tab: { flex: 1, minHeight:54, alignItems: 'center', justifyContent:'center', gap: 4, paddingVertical: 4 },
   tabIcon: { paddingHorizontal: 14, paddingVertical: 3, borderRadius: 20 },
 });

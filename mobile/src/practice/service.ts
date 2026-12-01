@@ -1,8 +1,8 @@
-import { Alert } from 'react-native';
+import { Alert, Platform } from 'react-native';
 import { fetch } from '../services/transport';
 import { randomUUID } from 'expo-crypto';
 import { restore, photoPixels, type Summary } from '../history/store';
-import { conceptCards, verified, type Note } from '../notebook/model';
+import { conceptCards, noteContext, verified, type Note } from '../notebook/model';
 import type { Grade, Problem } from './grading';
 import { localGrade } from './grading';
 import * as store from './store';
@@ -33,9 +33,9 @@ async function call<T>(path:string,payload:unknown,mockOnly=false,requestId=rand
     if(typeof paid!=='boolean') throw Error('서버 모드를 확인할 수 없어요.');
     if(mockOnly && paid) throw Error('서버 모의 문제예요. 무료 서버 모드나 기기 내 모의 모드에서 채점해 주세요.');
     if(paid){
-      const yes=await new Promise<boolean>(resolve=>Alert.alert('유료 연습 요청',
-        path==='generate'?'원본 질문·사진과 선별한 학습 근거를 OpenAI에 보내 두 문제를 생성해요. 비용이 발생해요.':
-        '문제와 채점 기준, 작성한 답안을 OpenAI에 보내 채점해요. 비용이 발생해요.',
+      const message=path==='generate'?'저장한 질문·사진과 해당 학습 근거를 OpenAI에 보내 두 문제를 생성해요. 비용이 발생해요.':
+        '문제와 채점 기준, 작성한 답안을 OpenAI에 보내 채점해요. 비용이 발생해요.';
+      const yes=Platform?.OS==='web' ? window.confirm('유료 연습 요청\n\n'+message) : await new Promise<boolean>(resolve=>Alert.alert('유료 연습 요청',message,
         [{text:'취소',onPress:()=>resolve(false)},{text:'동의하고 진행',onPress:()=>resolve(true)}],
         {cancelable:true,onDismiss:()=>resolve(false)}));
       if(!yes) throw Error('요청을 취소했어요.');
@@ -57,26 +57,25 @@ export function generate(note:Note,session:Summary,offline:boolean,fail:boolean)
     if(session.id!==note.session) throw Error('학습 기록을 다시 열어 주세요.');
     const requestId=randomUUID();
     try {
-    const {messages,analyses}=read('학습 기록','원본 학습 기록을 읽지 못했어요.',()=>restore(note.session));
+    const saved=read('학습 기록','원본 학습 기록을 읽지 못했어요.',()=>restore(note.session));
+    const {messages,analyses}=noteContext(note,saved.messages,saved.analyses);
     const first=messages[0];
     const source=first;
-    // 첫 질문에 붙은 사진만 원본이다. 다른 사진이나 명시적 새 문제 이후의 자료는 제외한다.
-    const boundary=messages.findIndex((m,i)=>i>0 && m.role==='user' &&
-      (m.missingPhoto || (m.photo && m.photo.uri!==first.photo?.uri) || /(?:다른|새로운|다음|별개)\s*문제/.test(m.text)));
-    const original=boundary<0?messages:messages.slice(0,boundary);
+    const original=messages;
     if(source?.missingPhoto) throw failure('원본 사진','저장된 문제 사진을 찾을 수 없어요.');
     if(!first || (!first.text.trim() && !first.photo)) throw failure('원본 문제','문제 내용이나 사진이 필요해요.');
-    if (!first.photo && boundary>=0 && /^(?:이거|이 문제|사진|모르겠|어떻게|도와)/.test(first.text.trim()) && first.text.length<20)
-      throw Error('원본 문제를 특정하기 어려워요. 새 학습에서 문제와 사진을 함께 질문해 주세요.');
+    if (messages.some(m=>m.status==='pending')) throw Error('이 질문의 답변이 끝난 뒤 연습 문제를 만들어 주세요.');
+    if (!first.photo && /^(?:(?:이거|이 문제|사진|모르겠|어떻게|도와|왜)[\s?!？]*|왜[\s?!？]*그래[요?!？]*)$/.test(first.text.trim()))
+      throw Error('선택한 질문만으로 원본 문제를 특정하기 어려워요. 문제 내용이나 사진이 있는 질문을 저장해 주세요.');
     const previous=read('연습 기록','기존 연습 기록을 읽지 못했어요.',()=>store.previousBodies(note.id));
     const observations=verified(original,analyses).filter(a=>original.some(m=>m.id===a.answer));
-    const attempts=original.filter(m=>m.role==='user' && m.id!==first.id && m.text.trim())
+    const attempts=original.filter(m=>m.role==='user' && m.text.trim())
       .slice(-5).map(m=>({id:m.id,text:m.text.slice(0,350)}));
     const concepts=[...new Set(observations.flatMap(a=>a.data.core))].slice(0,16);
     const weaknesses=conceptCards(observations).slice(0,8).map(c=>({name:c.name,errors:[...c.errors],
       confidence:c.latest.data.confidence,state:c.latest.data.state,understood:c.understood,
       review:[...c.review].slice(0,6),evidence:[...c.evidence].slice(-3).map(([id,quote])=>({id,quote:quote.slice(0,350)}))}));
-    const context={question:first.text.slice(0,4000),attempts,concepts,weaknesses,previous};
+    const context={question:first.text.slice(0,4000),subject:analyses[first.id+1]?.subject??'',unit:analyses[first.id+1]?.unit??'',attempts,concepts,weaknesses,previous};
     let mock=offline||messages.some(m=>m.offline)?1:0;
     let problems:Problem[];
     if(mock){

@@ -358,7 +358,7 @@ export function useChat() {
     changeOffline(value);
   }
   return { items, demoNotice, storageError, refresh, openSession, current:items.find(i=>i.id===session.current), selectedPhotoId,selectPhotoId,
-    notes, manageNote:manage, saveNote:(sessionId:string)=>manage(()=>notebook.saveNote(sessionId)),
+    notes, manageNote:manage, saveNote:(sessionId:string,questionId:number)=>manage(()=>notebook.saveNote(sessionId,questionId)),
     rename:(id:string,title:string)=>manage(()=>records.rename(id,title)), markSolved:(id:string,yes:boolean)=>manage(()=>records.markSolved(id,yes)),
     remove:(id?:string)=>manage(()=>{if (!id || id===session.current) reset(); records.removeSessions(id);}),
     stopTutorRequests: () => { if (active.current && !pending.current?.offline) cancel(); for (const job of jobs.current) job.abort(); },

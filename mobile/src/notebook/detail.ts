@@ -1,11 +1,12 @@
-import { Alert } from 'react-native';
+import { Alert, Platform } from 'react-native';
 import { fetch } from '../services/transport';
 import { restore } from '../history/store';
-import { asPassages, mockPicks, revision, selectPacket, type Note, type Picked } from './model';
+import { asPassages, mockPicks, noteContext, revision, selectPacket, type Note, type Picked } from './model';
 import { cache, listNotes } from './store';
 
 const running = new Set<string>();
 function approve() {
+  if (Platform?.OS==='web') return Promise.resolve(window.confirm('유료 상세 분석\n\n선택한 질문과 답변을 OpenAI에 보내면 분석 비용이 발생해요. 이번 요청을 보낼까요?'));
   return new Promise<boolean>(resolve => Alert.alert('유료 상세 분석', '선별한 대화 텍스트와 개념을 OpenAI에 보내면 분석 비용이 발생해요. 이번 요청을 보낼까요?', [
     { text:'취소', style:'cancel', onPress:()=>resolve(false) }, { text:'동의하고 분석', onPress:()=>resolve(true) },
   ], {cancelable:true,onDismiss:()=>resolve(false)}));
@@ -19,7 +20,8 @@ export async function analyzeNote(note:Note, offline:boolean, fail:boolean) {
   try {
     const current = listNotes().find(n=>n.id===note.id);
     if (!current) return;
-    const {messages,analyses} = restore(note.session);
+    const saved = restore(note.session);
+    const {messages,analyses} = noteContext(current,saved.messages,saved.analyses);
     const version = revision(messages);
     if (version===current.revision || messages.some(m=>m.status==='pending')) return;
     const packet = selectPacket(messages,analyses);
@@ -41,8 +43,9 @@ export async function analyzeNote(note:Note, offline:boolean, fail:boolean) {
       if (!r.ok) throw new Error('상세 분석에 실패했어요.');
       picks=(await r.json()).picks;
     }
-    const latest=restore(note.session).messages;
-    if(messages.some((m,i)=>latest[i]?.text!==m.text)) return;
+    const latestSaved=restore(note.session);
+    const latest=noteContext(current,latestSaved.messages,latestSaved.analyses).messages;
+    if (latest.length!==messages.length || messages.some((m,i)=>latest[i]?.text!==m.text || latest[i]?.status!==m.status)) return;
     cache(note.id,messages.at(-1)!.id,version,asPassages(picks,packet,messages));
   } finally { clearTimeout(timer); running.delete(note.id); }
 }

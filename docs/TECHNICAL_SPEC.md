@@ -9,7 +9,7 @@ Expo SDK 58, React Native 0.88, React 19, TypeScript 앱이 입력·표시와 �
 | 엔드포인트 | 요청과 응답 |
 |---|---|
 | `GET /health`, `GET /chat/config`, `GET /chat/policy` | 서버 상태, 유료 제공자 여부·정책 버전, 현재 프로세스의 정적 생성·검토 지침을 확인한다. |
-| `POST /chat` | JSON의 question, mode, history, 선택적 base64 JPEG를 검증한다. 응답은 줄 단위 JSON으로 delta, done, error를 받는다. UI의 AI 과외 모드는 전송 시 `힌트`, 풀이 모드는 `풀이`다. |
+| `POST /chat` | JSON의 question, mode, history, 선택적 base64 JPEG를 검증한다. 응답은 줄 단위 JSON으로 delta, done, error를 받는다. UI의 힌트 모드는 전송 시 `힌트`, 풀이 모드는 `풀이`다. |
 | `POST /analysis` | 완료된 턴과 학생 메시지 ID를 받아 구조화된 학습 분석을 반환한다. 학생 발화와 인용이 일치하는지 확인하고 근거가 부족하면 보류한다. |
 | `GET /speech/config`, `POST /speech/transcriptions` | 제공자 확인 후 녹음 ID와 audio/mp4 본문을 보낸다. 파일·길이 검증 후 text와 provider를 반환한다. 앱은 전사문을 수정 가능한 초안에 붙인다. |
 | `POST /notebook/detail` | 기존 대화에서 근거 구절을 선택한다. 새 해설을 학생 원문으로 저장하지 않는다. |
@@ -25,7 +25,7 @@ Expo SDK 58, React Native 0.88, React 19, TypeScript 앱이 입력·표시와 �
 
 앱은 사진 한 장을 편집하고 긴 변 최대 2560px, 업로드 최대 4 MiB의 JPEG로 전송한다. 서버는 크기·디코딩을 확인하고 메타데이터를 제거한다. 녹음은 최대 30초이며 서버에서도 형식·크기·길이를 확인한다. 실제 튜터 모델에 보내는 음성 질문은 학생이 확인한 텍스트다.
 
-기기의 SQLite `learning.db`는 세션·메시지·첨부·분석·노트·연습 문제와 제출 이력을 연결한다. 사진은 앱 문서 디렉터리의 `learning-images`에서 참조를 관리한다. 세션과 답변 번호를 안정적으로 유지해야 재시도와 분석 근거 연결이 작동한다. 노트 조회 시 같은 개념을 한 카드로 통합하고 원본 분석 이력을 보존한다. 삭제와 마이그레이션은 저장소 계층에 맡긴다. [저장 구조](LEARNING_HISTORY.md) · [오답노트](NOTEBOOK.md) · [연습](PRACTICE.md)
+기기의 SQLite v4 `learning.db`는 세션·메시지·첨부·분석·노트·연습 문제와 제출 이력을 연결한다. 사진은 앱 문서 디렉터리의 `learning-images`에서 참조를 관리한다. 세션과 답변 번호를 안정적으로 유지해야 재시도와 분석 근거 연결이 작동한다. 노트는 (session, question)을 고유 키로 사용한다. 노트 조회·분석·출제는 선택한 질문과 답변 범위로 제한한다. 기존 노트 ID와 연습·제출 이력을 보존해 이전한다. 삭제와 마이그레이션은 저장소 계층에 맡긴다. [저장 구조](LEARNING_HISTORY.md) · [오답노트](NOTEBOOK.md) · [연습](PRACTICE.md)
 
 ## 운영 한계
 

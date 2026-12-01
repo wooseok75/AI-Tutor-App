@@ -2,7 +2,7 @@ import { openDatabaseSync, type SQLiteDatabase } from 'expo-sqlite';
 import { Directory, File, Paths, photoDisplayUri } from './photoFiles';
 import { sha256 } from '@noble/hashes/sha2.js';
 import { bytesToHex, utf8ToBytes } from '@noble/hashes/utils.js';
-import { schemaV1, schemaV2, schemaV3, orphanAttachments } from './schema';
+import { schemaV1, schemaV2, schemaV3, schemaV4, orphanAttachments } from './schema';
 import { readAnalysis, type LearningAnalysis } from '../features/learning';
 import type { Message, Mode } from '../features/mockTutor';
 import type { Photo } from '../features/photoPolicy';
@@ -20,20 +20,30 @@ export function db() {
   try {
     d.execSync('PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL; PRAGMA secure_delete=ON;');
     const version = d.getFirstSync<{user_version:number}>('PRAGMA user_version')!.user_version;
-    if (version > 3) throw new Error('앱을 업데이트해 주세요.');
+    if (version > 4) throw new Error('앱을 업데이트해 주세요.');
+    // 노트 테이블을 재구성해도 연결된 연습 기록이 지워지지 않도록 트랜잭션 전에 전환한다.
+    if (version < 4) d.execSync('PRAGMA foreign_keys=OFF;');
     d.withTransactionSync(() => {
       if (!version) d.execSync(schemaV1);
       if (version < 2) d.execSync(schemaV2);
       if (version < 3) d.execSync(schemaV3);
       // 초기 7단계 개발본에서 만든 v3 DB도 이전 제출을 그대로 복원한다.
-      if (version === 3 && !d.getFirstSync("SELECT 1 FROM pragma_table_info('practice_problems') WHERE name='last_attempt'")) {
+      if (!d.getFirstSync("SELECT 1 FROM pragma_table_info('practice_problems') WHERE name='last_attempt'")) {
         d.execSync(`ALTER TABLE practice_problems ADD COLUMN last_attempt INTEGER;
           UPDATE practice_problems SET last_attempt=(
             SELECT MAX(id) FROM practice_attempts WHERE problem=practice_problems.id
             AND response=trim(practice_problems.draft)) WHERE submitted=1;`);
       }
+      if (version < 4) {
+        d.execSync(schemaV4);
+        if (d.getFirstSync('PRAGMA foreign_key_check')) throw new Error('학습 기록의 연결을 확인하지 못했어요.');
+      } else if (!d.getFirstSync("SELECT 1 FROM pragma_table_info('wrong_notes') WHERE name='archived'")) {
+        // 팀원 테스트용 v4 DB도 같은 노트·연습 ID로 연다.
+        d.execSync('ALTER TABLE wrong_notes ADD COLUMN archived INTEGER NOT NULL DEFAULT 0;');
+      }
       d.runSync("UPDATE messages SET status='cancelled' WHERE status='pending'");
     });
+    d.execSync('PRAGMA foreign_keys=ON;');
     collectFiles(d);
     connection = d;
     return d;
@@ -67,19 +77,21 @@ export function photoPixels(photo: Photo) {
   if (bytesToHex(sha256(utf8ToBytes(data))) + '.jpg' !== f.name) throw new Error('저장된 사진이 손상됐어요. 사진을 다시 첨부해 주세요.');
   return data;
 }
-export type Summary = { id:string; title:string; updated:number; solved:number; thumbnail:string|null; subject:string; unit:string; concepts:string; noteId:string|null; reviewConcept:string|null };
+export type Summary = { id:string; title:string; updated:number; solved:number; thumbnail:string|null; subject:string; unit:string; concepts:string; noteId:string|null; noteCount:number; reviewConcept:string|null };
 function displayThumbnail(hash:string) {
   const file=fileFor(hash);
   return file.exists?photoDisplayUri(file.uri):null;
 }
 export function summaries() {
-  return db().getAllSync<Summary>(`SELECT s.*, n.id noteId,
+  return db().getAllSync<Summary>(`SELECT s.*,
+    (SELECT id FROM wrong_notes WHERE session=s.id ORDER BY archived,saved DESC,id LIMIT 1) noteId,
+    (SELECT COUNT(*) FROM wrong_notes WHERE session=s.id AND archived=0) noteCount,
     (SELECT json_extract(data,'$.review[0]') FROM learning_analyses WHERE session=s.id AND json_extract(data,'$.review[0]') IS NOT NULL ORDER BY answer DESC LIMIT 1) reviewConcept,
     (SELECT attachment FROM messages WHERE session=s.id AND attachment IS NOT NULL ORDER BY id LIMIT 1) thumbnail,
     COALESCE((SELECT json_extract(data,'$.subject') FROM learning_analyses WHERE session=s.id AND json_extract(data,'$.subject')<>'' ORDER BY answer DESC LIMIT 1),'') subject,
     COALESCE((SELECT json_extract(data,'$.unit') FROM learning_analyses WHERE session=s.id AND json_extract(data,'$.unit')<>'' ORDER BY answer DESC LIMIT 1),'') unit,
     COALESCE((SELECT group_concat(json_extract(data,'$.core')||json_extract(data,'$.understood')||json_extract(data,'$.suspected')||json_extract(data,'$.review')) FROM learning_analyses WHERE session=s.id),'') concepts
-    FROM learning_sessions s LEFT JOIN wrong_notes n ON s.id=n.session ORDER BY s.updated DESC, s.id`).map(r => ({...r, thumbnail:r.thumbnail ? displayThumbnail(r.thumbnail) : null}));
+    FROM learning_sessions s ORDER BY s.updated DESC, s.id`).map(r => ({...r, thumbnail:r.thumbnail ? displayThumbnail(r.thumbnail) : null}));
 }
 export function beginTurn(session:string, m:Message, mode:Mode, offline:boolean) {
   const d = db(), now = Date.now();
@@ -111,7 +123,7 @@ export function replaceReply(session:string,id:number,previous:string,text:strin
       text,mode,session,id,previous,session);
     if(!result.changes) throw Error('학습 기록이 바뀌었어요. 기록을 다시 열어 주세요.');
     d.runSync('DELETE FROM learning_analyses WHERE session=? AND answer=?',session,id);
-    d.runSync('UPDATE wrong_notes SET detail=NULL,revision=NULL,basis=NULL WHERE session=?',session);
+    d.runSync('UPDATE wrong_notes SET detail=NULL,revision=NULL,basis=NULL WHERE session=? AND question=?',session,id-1);
     d.runSync('UPDATE learning_sessions SET updated=? WHERE id=?',Date.now(),session);
   });
 }

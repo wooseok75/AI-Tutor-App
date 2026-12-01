@@ -104,7 +104,8 @@ class TutorTests(unittest.IsolatedAsyncioTestCase):
                 self.assertNotIn(b"private metadata", jpg)
                 self.assertEqual(Image.open(BytesIO(jpg)).size, (80, 40))
                 return httpx2.Response(200, headers={"content-type": "text/event-stream"},
-                    text='data: {"type":"response.completed","response":{"usage":{"input_tokens":95,"output_tokens":10}}}\n\n')
+                    text='data: {"type":"response.output_text.delta","delta":"Pick one condition from the graph."}\n\n'
+                         'data: {"type":"response.completed","response":{"usage":{"input_tokens":95,"output_tokens":10}}}\n\n')
             with patch.dict("os.environ", {"OPENAI_VISION_MODEL": "test-vision"}), self.assertLogs("uvicorn.error") as logs:
                 events = await self.sdk_response(handler)
             self.assertEqual(events[-1]["type"], "done")
