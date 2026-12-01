@@ -170,7 +170,7 @@ def validate_settings():
         raise RuntimeError("Live public demo requires an exact HTTPS browser origin.")
     now = time()
     code = os.getenv("WEB_DEMO_CODE_SHA256", "")
-    if not 1 <= unit_limit <= 100 or not 1 <= total_units <= 1000 or not 35 <= budget_cents <= 35000:
+    if not 1 <= unit_limit <= 200 or not 1 <= total_units <= 1000 or not 35 <= budget_cents <= 35000:
         raise RuntimeError("Set a bounded public demo budget.")
     if not re.fullmatch(r"[0-9a-f]{64}", code) or int(os.getenv("WEB_DEMO_EXPIRES", "0")) <= now:
         raise RuntimeError("Public demo requires a code hash and expiry.")
