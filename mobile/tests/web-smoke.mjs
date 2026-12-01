@@ -29,6 +29,20 @@ try {
     const message=JSON.parse(data);
     if(message.method==='Runtime.exceptionThrown') errors.push(message.params.exceptionDetails.exception?.description);
     if(message.method==='Log.entryAdded' && message.params.entry.level==='error') errors.push(message.params.entry.text);
+    if(message.method==='Fetch.requestPaused'){
+      const {requestId,request}=message.params;
+      const path=new URL(request.url).pathname;
+      const code=request.postData;
+      const valid=path!=='/demo/session' || code==='fixture-code';
+      const payload=path==='/demo/status' ? {live:true}
+        : path==='/demo/session' ? {token:'fixture-token',remaining:6,expires:Math.floor(Date.now()/1000)+300}
+        : path==='/demo/usage' ? {remaining:6} : {ended:true};
+      void command('Fetch.fulfillRequest',{requestId,responseCode:valid?200:401,
+        responseHeaders:[{name:'Content-Type',value:'application/json'},
+          {name:'Access-Control-Allow-Origin',value:origin},{name:'Access-Control-Allow-Headers',value:'authorization,x-demo-request'},
+          {name:'Access-Control-Allow-Methods',value:'GET,POST,OPTIONS'},{name:'Cross-Origin-Resource-Policy',value:'cross-origin'}],
+        body:Buffer.from(JSON.stringify(valid?payload:{detail:'invalid'})).toString('base64')});
+    }
     if(message.id){pending.get(message.id)?.(message);pending.delete(message.id);}
   };
   function command(method,params={}){
@@ -87,6 +101,7 @@ try {
   assert.equal(await evaluate('!!document.querySelector("iframe")?.contentDocument?.querySelector("math")'),true);
   await text(/답변 다시 생성/);
   assert.equal(await evaluate("document.querySelectorAll('iframe').length"),1);
+  assert.equal(await evaluate("(()=>{const frame=document.querySelector('iframe');return frame.clientHeight >= frame.contentDocument.querySelector('main').scrollHeight})()"),true);
   await command('Page.reload');
   await text(/수식 예시/);
   await click('텍스트로 질문');
@@ -145,21 +160,7 @@ try {
   await imageWidth(62);
   await click('마이페이지');
   if(process.env.TUTOR_EXPECT_CONNECTED==='1'){
-    await evaluate('('+String(function mockDemo(){
-      const fetch=window.fetch.bind(window);
-      window.fetch=async (url,options)=>{
-        const parsed=new URL(String(url),location.href);
-        if (parsed.origin===location.origin) return fetch(url,options);
-        if (parsed.pathname==='/demo/status') return Response.json({live:true});
-        if (parsed.pathname==='/demo/session') {
-          return options?.body==='fixture-code'
-            ? Response.json({token:'fixture-token',remaining:6})
-            : Response.json({detail:'invalid'}, {status:401});
-        }
-        if (parsed.pathname==='/demo/end') return Response.json({ended:true});
-        throw Error('Unexpected external call during smoke test');
-      };
-    })+')()');
+    await command('Fetch.enable',{patterns:[{urlPattern:'https://*/demo/*'}]});
     await text(/체험 코드를 입력하면/);
     async function submitCode(code) {
       await evaluate('document.querySelector(\'[aria-label="체험 접속 코드"]\').focus()');
@@ -177,6 +178,14 @@ try {
     await text(/남은 호출 단위 6/);
     await click('AI 과외 시작하기');
     await text(/서버 연결 모드/);
+    await command('Page.reload');
+    await text(/텍스트로 질문/);
+    await click('텍스트로 질문');
+    await text(/서버 연결 모드/);
+    await click('마이페이지');
+    await evaluate("Object.keys(localStorage).filter(key=>key.startsWith('tutor.demo.session.v1:')).forEach(key=>localStorage.setItem(key,JSON.stringify({token:'fixture-token',expires:1})))");
+    await command('Page.reload');
+    await text(/체험 시간이 끝났어요/);
     await click('마이페이지');
     await click('체험 종료');
     await text(/체험 코드를 입력하면/);

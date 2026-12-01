@@ -14,6 +14,8 @@ export async function streamChat(question: Question, signal: AbortSignal, delta:
   const config = await fetch(base + '/chat/config', { signal });
   if (!config.ok) throw new Error('사진 질문을 지원하는 백엔드를 실행해 주세요.');
   const { paid, coachPolicy } = await config.json();
+  if (typeof document !== 'undefined' && paid === false)
+    throw new Error('실제 AI 체험 서버가 닫혀 있어요. 마이페이지에서 체험 상태를 확인해 주세요.');
   if (typeof paid !== 'boolean') throw new Error('서버의 과금 설정을 확인할 수 없어요.');
   const reviewVersion = 'one-step-review-v1';
   if (paid && question.mode === '힌트' && coachPolicy !== reviewVersion)

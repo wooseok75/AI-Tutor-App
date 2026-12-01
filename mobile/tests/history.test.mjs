@@ -8,7 +8,7 @@ import os from 'node:os';
 import ts from 'typescript';
 import * as schema from '../src/history/schema.ts';
 import * as learning from '../src/features/learning.ts';
-import { sessionContext } from '../src/history/context.ts';
+import { sessionContext, withPreviousPhoto } from '../src/history/context.ts';
 import { asPassages, filterNotes, mockPicks, revision, selectPacket, verified } from '../src/notebook/model.ts';
 import * as noteModel from '../src/notebook/model.ts';
 import * as grading from '../src/practice/grading.ts';
@@ -82,7 +82,7 @@ test('실패한 풀이 세션을 열고 재시도하면 화면 모드와 실제 
   react.useRef=initial=>react.useState({current:initial})[0];
   const api=d.moduleWith(repo,'features/useChat.ts',{
     react,'react-native':{},'./mockTutor':mockTutor,'./photos':{},'expo-crypto':{randomUUID},
-    './voice/session':{},'./question':{confirmedQuestion},'../notebook/store':d.notebook(repo),
+    './voice/session':{},'../services/demoRestore':{},'./question':{confirmedQuestion},'../notebook/store':d.notebook(repo),
     '../history/context':{sessionContext},'./learning':learning,'./renderSample':{},
     '../services/chat':{async streamChat(body){modes.push(body.mode);
       if(body.mode==='힌트')assert.ok(body.history.every(m=>m.content!=='옛 정답'));
@@ -494,7 +494,7 @@ test('마지막 사진·음성 질문 재생성은 기존 답변을 보호하고
   react.useRef=initial=>react.useState({current:initial})[0];
   const api=d.moduleWith(repo,'features/useChat.ts',{
     react,'react-native':{},'./mockTutor':mockTutor,'./photos':{},'expo-crypto':{randomUUID},
-    './voice/session':{},'./question':{confirmedQuestion},'../notebook/store':d.notebook(repo),
+    './voice/session':{},'../services/demoRestore':{},'./question':{confirmedQuestion},'../notebook/store':d.notebook(repo),
     '../history/context':{sessionContext},'./learning':learning,'./renderSample':{},
     '../services/chat':{streamChat},
   });
@@ -514,4 +514,21 @@ test('마지막 사진·음성 질문 재생성은 기존 답변을 보호하고
   assert.equal(d.notebook(repo).listNotes()[0].detail,null);
   assert.deepEqual(d.sql().prepare('PRAGMA foreign_key_check').all(),[]);
   assert.equal(d.sql().prepare('PRAGMA integrity_check').get().integrity_check,'ok');
+});
+
+test('웹 후속 질문에는 같은 실제 세션에서 가장 최근 사진 한 장과 학생·튜터 문맥이 남는다', () => {
+  const photo = {uri:'fixture', width:1, height:1};
+  const messages = [
+    {id:1, role:'user', text:'문제 사진', offline:false, photo},
+    {id:2, role:'tutor', text:'어떤 길이를 구해야 할까요?', status:'complete'},
+    {id:3, role:'user', text:'EF의 길이요.', offline:false},
+    {id:4, role:'tutor', text:'EF를 포함하는 삼각형을 찾아 보세요.', status:'complete'},
+    {id:5, role:'user', text:'모의 자료', offline:true, photo},
+  ];
+  const context = sessionContext(messages,false,undefined,'힌트');
+  const turns = withPreviousPhoto(context,messages,6,()=>'encoded-photo');
+  assert.deepEqual(turns.map(t=>[t.id,t.content,t.image]), [
+    [1,'문제 사진','encoded-photo'], [2,'어떤 길이를 구해야 할까요?',undefined],
+    [3,'EF의 길이요.',undefined], [4,'EF를 포함하는 삼각형을 찾아 보세요.',undefined],
+  ]);
 });

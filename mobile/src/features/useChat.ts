@@ -6,11 +6,12 @@ import type { Photo } from './photoPolicy';
 import { fetchAnalysis, streamChat, type Question, type Turn } from '../services/chat';
 import { randomUUID } from 'expo-crypto';
 import { appendTranscript } from './voice/session';
+import { hasDemoSession, restoreDemo } from '../services/demoRestore';
 import { confirmedQuestion } from './question';
 import * as records from '../history/store';
 import * as notebook from '../notebook/store';
 import type { Note } from '../notebook/model';
-import { sessionContext } from '../history/context';
+import { sessionContext, withPreviousPhoto } from '../history/context';
 import { practiceAnalysis, undecided, type LearningAnalysis, type LearningTurn } from './learning';
 import { previewAnswer, previewQuestion } from './renderSample';
 
@@ -42,7 +43,17 @@ export function useChat() {
   const [mode, changeMode] = useState<Mode>('힌트');
   const solutionAllowed = useRef(false);
   const [canSolve, setCanSolve] = useState(false);
-  const [offline, changeOffline] = useState(Platform?.OS==='web');
+  const [offline, changeOffline] = useState(Platform?.OS==='web' && !hasDemoSession());
+  const [demoNotice, setDemoNotice] = useState('');
+  useEffect(() => {
+    if (Platform?.OS !== 'web') return;
+    let current = true;
+    void restoreDemo().catch(error => {
+      if (current) setDemoNotice(error instanceof Error && /[가-힣]/.test(error.message)
+        ? error.message : '실제 AI 체험 서버에 연결하지 못했어요. 잠시 후 다시 시도해 주세요.');
+    });
+    return () => { current = false; };
+  }, []);
   const [status, setStatus] = useState<'idle' | 'loading' | 'error'>('idle');
   const [error, setError] = useState('');
   const [failNext, setFailNext] = useState(false);
@@ -199,6 +210,9 @@ export function useChat() {
     }
     const timeout = setTimeout(() => controller.abort(), 100000);
     try {
+      if (Platform?.OS === 'web' && !request.offline && !request.body.image) {
+        request.body.history = withPreviousPhoto(request.body.history, messages, request.answerId - 1, records.photoPixels);
+      }
       if (request.offline) {
         await new Promise(resolve => setTimeout(resolve, 400));
         if (active.current !== controller) return;
@@ -340,9 +354,10 @@ export function useChat() {
     history.current = [];
     selectPhotoId(null);
     for (const job of jobs.current) job.abort();
+    setDemoNotice('');
     changeOffline(value);
   }
-  return { items, storageError, refresh, openSession, current:items.find(i=>i.id===session.current), selectedPhotoId,selectPhotoId,
+  return { items, demoNotice, storageError, refresh, openSession, current:items.find(i=>i.id===session.current), selectedPhotoId,selectPhotoId,
     notes, manageNote:manage, saveNote:(sessionId:string)=>manage(()=>notebook.saveNote(sessionId)),
     rename:(id:string,title:string)=>manage(()=>records.rename(id,title)), markSolved:(id:string,yes:boolean)=>manage(()=>records.markSolved(id,yes)),
     remove:(id?:string)=>manage(()=>{if (!id || id===session.current) reset(); records.removeSessions(id);}),

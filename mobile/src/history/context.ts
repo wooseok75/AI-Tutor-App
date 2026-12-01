@@ -21,3 +21,16 @@ export function sessionContext(messages:Message[], offline:boolean, analysis?:Le
   }
   return turns;
 }
+
+// 가장 최근 문제 사진 한 장만 같은 세션과 실행 환경에서 다시 사용한다.
+export function withPreviousPhoto(turns: Turn[], messages: Message[], studentId: number, pixels: (photo: NonNullable<Message['photo']>) => string) {
+  const source = [...messages].reverse().find(m => m.role === 'user' && !m.offline &&
+    m.id < studentId && (m.photo || m.missingPhoto));
+  if (source?.missingPhoto) throw Error('이전 문제 사진을 찾을 수 없어요. 사진을 다시 첨부해 주세요.');
+  if (!source?.photo) return turns;
+  const photoTurn: Turn = {id: source.id, role: 'user',
+    content: source.text.slice(0,4000) || '첨부한 문제 사진', image: pixels(source.photo)};
+  if (turns.some(turn => turn.id === source.id))
+    return turns.map(turn => turn.id === source.id ? photoTurn : {...turn, image: undefined});
+  return [...turns.slice(-11).map(turn => ({...turn, image: undefined})), photoTurn].sort((a,b) => a.id - b.id);
+}

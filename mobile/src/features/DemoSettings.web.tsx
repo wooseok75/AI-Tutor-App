@@ -46,6 +46,7 @@ export function DemoSettings({ offline, change, startChat }: {
   function finish() {
     void run(async () => {
       try { await endDemo(); }
+      catch { /* 만료된 세션도 이 브라우저에서 종료한다. */ }
       finally {
         setDetails(false);
         setRemaining(null);

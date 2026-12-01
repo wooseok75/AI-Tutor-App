@@ -152,8 +152,12 @@ async def generate(q: Question, provider: str):
                         raise RuntimeError("interrupted")
                 if coaching:
                     candidate = "".join(draft)
-                    allowed = await coach_review.permits(client, model, turns, candidate, q.question, request_id)
-                    yield line("delta", text=candidate if allowed else coach_review.FALLBACK)
+                    reviewed = await coach_review.reviewed_answer(client, model, turns, candidate, q.question, request_id)
+                    if not reviewed:
+                        status = "review_withheld"
+                        yield line("error", message="문제에 맞는 힌트를 확인하지 못했어요. 다시 시도해 주세요.")
+                        return
+                    yield line("delta", text=reviewed)
         status = "completed"
         suggest = q.mode == "힌트" and attempted(q.question)
         yield line("done", **({"analysisSuggested": True} if suggest else {}))

@@ -64,8 +64,9 @@ class TutorTests(unittest.IsolatedAsyncioTestCase):
         return [json.loads(line) for line in response.text.splitlines()]
 
     @staticmethod
-    def review_result(decision, quote=""):
-        verdict = json.dumps({"decision": decision, "student_quote": quote})
+    def review_result(decision, quote="", replacement=""):
+        verdict = json.dumps({"decision": decision, "student_quote": quote, "replacement": replacement,
+                              "reason": {"step": "single_step", "confirm": "student_answer", "block": "answer_leak"}[decision]})
         return httpx2.Response(200, json={"status":"completed", "output":[{"type":"message",
             "role":"assistant", "content":[{"type":"output_text","text":verdict,"annotations":[]}]}]})
 
@@ -184,10 +185,14 @@ class TutorTests(unittest.IsolatedAsyncioTestCase):
             def review(body):
                 self.assertEqual(body["input"][-1]["content"], candidate)
                 self.assertEqual(body["input"][-2]["content"], question)
-                return self.review_result(decision, quote)
+                replacement = "먼저 양변에 공통으로 들어 있는 수를 확인해 볼까요?" if decision == "block" else ""
+                return self.review_result(decision, quote, replacement)
             events = await self.sdk_response(generation, review)
             self.assertEqual([e["text"] for e in events if e["type"]=="delta"],
-                             [candidate if visible else tutor.coach_review.FALLBACK])
+                             [candidate] if visible else
+                             ["먼저 양변에 공통으로 들어 있는 수를 확인해 볼까요?"] if decision == "block" else [])
+            if not visible and decision == "confirm":
+                self.assertEqual(events[-1]["type"], "error")
         events = await self.sdk_response(generation, lambda _: httpx2.Response(503))
         self.assertEqual([e["type"] for e in events], ["error"])
         with patch.dict("os.environ", TUTOR_PROVIDER="openai", OPENAI_API_KEY="test", OPENAI_MODEL="test"):

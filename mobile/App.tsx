@@ -107,6 +107,7 @@ function TutorApp() {
   return <KeyboardAvoidingView style={s.safe} behavior="padding" enabled={tab === 'chat'}>
     <StatusBar style="dark" />
     <SafeAreaView style={s.frame} edges={keyboard && tab === 'chat' ? ['top', 'left', 'right'] : ['top', 'bottom', 'left', 'right']}>
+      {!!chat.demoNotice && <Text accessibilityLiveRegion="polite" style={s.body}>{chat.demoNotice}</Text>}
       {!!chat.storageError && <Text accessibilityRole="button" onPress={chat.refresh} style={s.body}>{chat.storageError} · 다시 확인</Text>}
       {showHistory && <History chat={chat} open={resume} openNote={openNote} close={()=>setShowHistory(false)}/>}
       {!showHistory && tab === 'home' && <Home start={start} voice={() => { chat.reset(); setVoiceEntry(true); setTab('chat'); }}>
