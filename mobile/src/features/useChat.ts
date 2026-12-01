@@ -66,7 +66,7 @@ export function useChat() {
   const [storageError,setStorageError] = useState('');
   const [selectedPhotoId,selectPhotoId] = useState<number | null>(null);
   function refresh() {
-    try { setItems(records.summaries()); setNotes(notebook.listNotes()); setStorageError(''); }
+    try { setItems(records.summaries()); setNotes(notebook.listNotes(true)); setStorageError(''); }
     catch { setStorageError('학습 기록을 읽을 수 없어요. 저장 공간을 확인하고 다시 시도해 주세요.'); }
   }
   useEffect(refresh, []);
@@ -358,7 +358,8 @@ export function useChat() {
     changeOffline(value);
   }
   return { items, demoNotice, storageError, refresh, openSession, current:items.find(i=>i.id===session.current), selectedPhotoId,selectPhotoId,
-    notes, manageNote:manage, saveNote:(sessionId:string,questionId:number)=>manage(()=>notebook.saveNote(sessionId,questionId)),
+    notes, manageNote:manage, saveNote:(sessionId:string,questionId:number,state?:Note['state'],open?:(id:string)=>void)=>
+      manage(()=>{const id=notebook.saveNote(sessionId,questionId,state);open?.(id);}),
     rename:(id:string,title:string)=>manage(()=>records.rename(id,title)), markSolved:(id:string,yes:boolean)=>manage(()=>records.markSolved(id,yes)),
     remove:(id?:string)=>manage(()=>{if (!id || id===session.current) reset(); records.removeSessions(id);}),
     stopTutorRequests: () => { if (active.current && !pending.current?.offline) cancel(); for (const job of jobs.current) job.abort(); },

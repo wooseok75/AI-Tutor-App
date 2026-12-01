@@ -36,7 +36,7 @@ export function Practice({chat,note,session,close,tutor}:Props) {
   }).finally(()=>{if(chat.failNext) chat.setFailNext(false);});
   function move(pos:number){if(set) void run(async()=>{store.move(set.id,pos);});}
   return <ScrollView keyboardShouldPersistTaps="handled" automaticallyAdjustKeyboardInsets contentContainerStyle={s.page}>
-    <Action label="‹ 오답노트" onPress={close}/>
+    <Action label="‹ 학습 기록" onPress={close}/>
     {!set && <><Text style={s.title}>유사 문제 연습</Text><Text>{session.title}</Text>
       <Action label="유사 문제 2개 생성" disabled={busy} onPress={newPair}/></>}
     {set && item && <Question key={item.id} item={item} chat={chat} mock={set.mock} index={index} busy={busy}

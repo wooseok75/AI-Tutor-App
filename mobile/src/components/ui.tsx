@@ -31,12 +31,13 @@ export function IconButton({ name, label, onPress, primary, disabled }: { name: 
     <Icon name={name} tint={primary ? '#fff' : color.blue} />
   </Pressable>;
 }
-export const tabs = { home: '홈', chat: 'AI 튜터', book: '오답노트', user: '마이페이지' } as const;
+export const tabs = { home: '홈', chat: 'AI 튜터', book: '학습 기록', user: '마이페이지' } as const;
 export type Tab = keyof typeof tabs;
-export function TabBar({ tab, select }: { tab: Tab; select: (t: Tab) => void }) {
-  return <View style={s.bar}>{(Object.keys(tabs) as Tab[]).map(key => {
+export function TabBar({ tab, select, sidebar=false }: { tab: Tab; select: (t: Tab) => void; sidebar?:boolean }) {
+  return <View style={sidebar ? s.sidebar : s.bar}>{(Object.keys(tabs) as Tab[]).map(key => {
     const tint = key === tab ? color.blue : color.muted;
-    return <Pressable key={key} accessibilityRole="tab" accessibilityState={{ selected: key === tab }} onPress={() => select(key)} style={s.tab}>
+    return <Pressable key={key} accessibilityRole="tab" accessibilityState={{ selected: key === tab }} onPress={() => select(key)}
+      style={sidebar?[s.sideTab,key===tab&&{backgroundColor:color.pale}]:s.tab}>
       <View style={[s.tabIcon, key === tab && { backgroundColor: color.pale }]}><Icon name={key} tint={tint} size={20} /></View>
       <Text style={{ color: tint, fontSize: 12, fontWeight: key === tab ? '700' : '500' }}>{tabs[key]}</Text>
     </Pressable>;
@@ -45,6 +46,8 @@ export function TabBar({ tab, select }: { tab: Tab; select: (t: Tab) => void }) 
 const s = StyleSheet.create({
   iconButton: { minWidth: 44, minHeight: 44, borderRadius: 14, alignItems: 'center', justifyContent: 'center', backgroundColor: color.pale },
   bar: { flexDirection: 'row', borderTopWidth: 1, borderColor: color.line, paddingVertical: 6, backgroundColor:color.paper },
+  sidebar: { width: 184, padding: 14, gap: 8, borderRightWidth: 1, borderColor: color.line, backgroundColor:color.paper },
+  sideTab: { minHeight:48, flexDirection:'row', alignItems:'center', borderRadius:12 },
   tab: { flex: 1, minHeight:54, alignItems: 'center', justifyContent:'center', gap: 4, paddingVertical: 4 },
   tabIcon: { paddingHorizontal: 14, paddingVertical: 3, borderRadius: 20 },
 });

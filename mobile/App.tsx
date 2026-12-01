@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Alert, BackHandler, Keyboard, KeyboardAvoidingView, Platform, ScrollView, StyleSheet, Switch, Text, View } from 'react-native';
+import { Alert, BackHandler, Keyboard, KeyboardAvoidingView, Platform, ScrollView, StyleSheet, Switch, Text, useWindowDimensions, View } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { color, TabBar, tabs, type Tab } from './src/components/ui';
@@ -34,6 +34,9 @@ function TutorApp() {
   const [keyboard, setKeyboard] = useState(false);
   const chat = useChat();
   const [showHistory, setShowHistory] = useState(false);
+  const [practice, setPractice] = useState(false);
+  const {width}=useWindowDimensions();
+  const wide = Platform.OS==='web' && width >= 900;
   const [noteId,setNoteId]=useState<string|null>(null);
   const webNavigation=useRef(false);
   useEffect(()=>{
@@ -41,7 +44,7 @@ function TutorApp() {
     const pop=(event:PopStateEvent)=>{
       webNavigation.current=true;
       const state=event.state?.tutor;
-      setTab(state?.tab??'home');setShowHistory(!!state?.showHistory);setNoteId(state?.noteId??null);
+      setTab(state?.tab??'home');setShowHistory(!!state?.showHistory);setNoteId(state?.noteId??null);setPractice(!!state?.practice);
     };
     window.addEventListener('popstate',pop);
     return ()=>window.removeEventListener('popstate',pop);
@@ -49,12 +52,18 @@ function TutorApp() {
   useEffect(()=>{
     if(Platform.OS!=='web') return;
     const current=window.history.state?.tutor;
-    const tutor={tab,showHistory,noteId};
+    const tutor={tab,showHistory,noteId,practice};
     if(webNavigation.current){webNavigation.current=false;return;}
-    if(current?.tab===tab && current.showHistory===showHistory && current.noteId===noteId) return;
+    if(current?.tab===tab && current.showHistory===showHistory && current.noteId===noteId && current.practice===practice) return;
     if(!current) window.history.replaceState({tutor},'');
     else window.history.pushState({tutor},'');
-  },[tab,showHistory,noteId]);
+  },[tab,showHistory,noteId,practice]);
+  function openRecords(forPractice=false) {
+    setShowHistory(false);setNoteId(null);setPractice(forPractice);setTab('book');
+  }
+  function selectTab(next:Tab) {
+    setShowHistory(false);setNoteId(null);setPractice(false);setTab(next);
+  }
   function openNote(id:string) {
     chat.manageNote(()=>{touch(id);setNoteId(id);setShowHistory(false);setTab('book');});
   }
@@ -108,14 +117,16 @@ function TutorApp() {
   // 화면 루트에서 키보드와 겹치는 높이만 보정한다. Android resize가 이미 줄인 공간은 중복 적용하지 않는다.
   return <KeyboardAvoidingView style={s.safe} behavior="padding" enabled={tab === 'chat'}>
     <StatusBar style="dark" />
-    <SafeAreaView style={s.frame} edges={keyboard && tab === 'chat' ? ['top', 'left', 'right'] : ['top', 'bottom', 'left', 'right']}>
+    <SafeAreaView style={[s.frame,wide&&s.wide]} edges={keyboard && tab === 'chat' ? ['top', 'left', 'right'] : ['top', 'bottom', 'left', 'right']}>
+      {wide && <TabBar tab={tab} select={selectTab} sidebar/>}
+      <View style={s.content}>
       {!!chat.demoNotice && <Text accessibilityLiveRegion="polite" style={s.body}>{chat.demoNotice}</Text>}
       {!!chat.storageError && <Text accessibilityRole="button" onPress={chat.refresh} style={s.body}>{chat.storageError} · 다시 확인</Text>}
       {showHistory && <History chat={chat} open={resume} close={()=>setShowHistory(false)}/>}
-      {!showHistory && tab === 'home' && <Home start={start} canSolve={chat.canSolve} voice={() => { chat.reset(); setVoiceEntry(true); setTab('chat'); }}>
-        <Recent chat={chat} open={resume} all={()=>setShowHistory(true)}/></Home>}
-      {!showHistory && tab === 'chat' && <Chat chat={chat} voiceEntry={voiceEntry} openNote={openNote} history={()=>setShowHistory(true)} />}
-      {!showHistory && tab==='book' && <Notebook chat={chat} id={noteId} open={openNote} close={()=>setNoteId(null)} resume={resume}
+      {!showHistory && tab === 'home' && <Home start={start} canSolve={chat.canSolve} practice={()=>openRecords(true)} voice={() => { chat.reset(); setVoiceEntry(true); setTab('chat'); }}>
+        <Recent chat={chat} open={resume} all={()=>openRecords()}/></Home>}
+      {!showHistory && tab === 'chat' && <Chat chat={chat} voiceEntry={voiceEntry} openNote={openNote} history={()=>openRecords()} />}
+      {!showHistory && tab==='book' && <Notebook chat={chat} id={noteId} open={openNote} close={()=>setNoteId(null)} resume={resume} practiceList={practice} manageSessions={()=>setShowHistory(true)}
         tutor={(id,draft,mock)=>{if(chat.openSession(id)){
           if(mock) chat.setOffline(true);
           chat.setMode('힌트');chat.setDraft(draft);setVoiceEntry(false);setTab('chat');
@@ -127,7 +138,8 @@ function TutorApp() {
         <TutorConsentSetting onRevoke={chat.stopTutorRequests} />
         {tab === 'user' && <ParentSettings policy={policy} failed={failed} reload={loadPolicy} submit={updatePolicy} />}
       </ScrollView>}
-      {!showHistory && !(tab === 'chat' && keyboard) && <TabBar tab={tab} select={next=>{setNoteId(null);setTab(next);}} />}
+      {!wide && !(tab === 'chat' && keyboard) && <TabBar tab={tab} select={selectTab} />}
+      </View>
     </SafeAreaView>
   </KeyboardAvoidingView>;
 }
@@ -136,6 +148,7 @@ export default function App() {
 }
 const s = StyleSheet.create({
   safe: { flex: 1, backgroundColor: '#fff' }, frame: { flex: 1, width: '100%', maxWidth: 720, alignSelf: 'center' },
+  wide: { maxWidth: 1200, flexDirection: 'row' }, content: { flex:1, minWidth:0 },
   page: { padding: 22, gap: 24 }, title: { fontSize: 30, color: color.ink, fontWeight: '800' },
   card: { padding: 20, gap: 12, backgroundColor: color.pale, borderRadius: 20 }, heading: { fontSize: 19, fontWeight: '700', color: color.ink },
   body: { fontSize: 15, lineHeight: 23, color: color.muted }, row: { flexDirection: 'row', alignItems: 'center', gap: 10 }, label: { flex: 1, color: color.ink, fontSize: 16 },

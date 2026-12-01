@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Alert, Image, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Alert, Image, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { color } from '../components/ui';
 import type { ChatState } from '../features/useChat';
 import type { Summary } from './store';
@@ -25,12 +25,17 @@ export function History({chat,open,close}:{chat:ChatState;open(id:string):void;c
   const items=chat.items.filter(i=>(!subject||i.subject===subject) && (i.title+' '+i.concepts).toLowerCase().includes(query.trim().toLowerCase()));
   function confirmDelete(id?:string) {
     const linked=chat.items.some(i=>i.noteId && (!id || i.id===id));
-    Alert.alert(id?'이 학습 기록을 삭제할까요?':'전체 학습 기록을 삭제할까요?', (linked?'연결된 오답노트와 메모도 함께 삭제돼요. ':'')+'대화·분석과 더 이상 사용하지 않는 문제 사진이 삭제돼요. 복구할 수 없어요.', [
+    const title=id?'이 대화를 삭제할까요?':'전체 대화를 삭제할까요?';
+    const message=(linked?'연결된 학습 기록과 연습 기록도 함께 삭제돼요. ':'')+'대화·분석과 더 이상 사용하지 않는 문제 사진이 삭제돼요. 복구할 수 없어요.';
+    if(Platform.OS==='web') {
+      if(window.confirm(title+'\n\n'+message)) chat.remove(id);
+      return;
+    }
+    Alert.alert(title,message, [
       {text:'취소',style:'cancel'},{text:id?'삭제':'전체 삭제',style:'destructive',onPress:()=>chat.remove(id)}]);
   }
   return <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={s.page}>
-    <View style={s.bar}><Text accessibilityRole="header" style={s.heading}>학습 기록</Text><Action label="닫기" press={close}/></View>
-    <Text style={s.info}>대화를 열고 질문 아래 ☆ 버튼으로 문제를 골라 저장하세요.</Text>
+    <View style={s.bar}><Text accessibilityRole="header" style={s.heading}>대화 관리</Text><Action label="닫기" press={close}/></View>
     <TextInput accessibilityLabel="제목 및 개념 검색" placeholder="제목 또는 개념 검색" value={query} onChangeText={setQuery} style={s.input}/>
     <View style={s.actions}>{['',...new Set(chat.items.map(i=>i.subject).filter(Boolean))].map(v=>
       <Action key={v} label={(subject===v?'✓ ':'')+(v||'전체 과목')} press={()=>setSubject(v)}/>)}</View>

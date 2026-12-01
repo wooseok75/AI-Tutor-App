@@ -8,6 +8,7 @@ import { type ChatState } from './useChat';
 import { PhotoPreview } from '../components/PhotoPreview';
 import { useImageTransfer } from './useImageTransfer';
 import { useVoice } from './voice/useVoice';
+import { studyGroups, studyLabel } from '../notebook/model';
 
 export function Chat({ chat, voiceEntry, history, openNote }: { chat: ChatState; voiceEntry: boolean; history():void; openNote(id:string):void }) {
   const web = Platform.OS==='web';
@@ -18,7 +19,7 @@ export function Chat({ chat, voiceEntry, history, openNote }: { chat: ChatState;
   const [inputHeight, setInputHeight] = useState(44);
   const scrollToLatest = () => list.current?.scrollToEnd({ animated: false });
   const { status, messages } = chat;
-  const questionNotes = new Map(chat.notes.filter(n=>n.session===chat.current?.id).map(n=>[n.question,n]));
+  const questionNotes = new Map(chat.notes.filter(n=>!n.archived && n.session===chat.current?.id).map(n=>[n.question,n]));
   let questionNumber = 0;
   const [modeOpen, setModeOpen] = useState(false);
   const modeDisabled = status === 'loading' || voiceBusy || chat.picking || !!chat.photoCandidate;
@@ -73,7 +74,6 @@ export function Chat({ chat, voiceEntry, history, openNote }: { chat: ChatState;
       </Pressable>
       {!chat.canSolve && <Text style={s.caption}>풀이 모드는 마이페이지의 학부모 설정에서 허용해 주세요.</Text>}
     </View>}
-    {!!messages.length && <View style={s.saveGuide}><Icon name="book" size={16}/><Text style={s.caption}>다시 풀고 싶은 질문 아래 ☆ 버튼을 눌러 저장하세요.</Text></View>}
     <ScrollView ref={list} style={s.flex} contentContainerStyle={s.thread} keyboardShouldPersistTaps="handled" onLayout={scrollToLatest} onContentSizeChange={scrollToLatest}>
       {!messages.length && <View style={s.intro}><Icon name={chat.mode==='풀이'?'pen':'spark'} size={30} /><Text style={s.introTitle}>{chat.mode==='풀이'?'풀이가 궁금한 문제를 보내주세요.':'어디에서 막혔나요?'}</Text><Text style={s.body}>{chat.mode==='풀이'?'문제의 핵심과 풀이 과정을 차례로 설명해 드려요.':'정답에 다가가도록 한 단계씩 힌트를 드려요.'}</Text><Text style={s.caption}>사진 첨부와 글 입력을 모두 사용할 수 있어요.</Text></View>}
       {!messages.length && chat.offline && <Pressable accessibilityRole="button" onPress={() => chat.setDraft(previewQuestion)} style={s.choice}><Text style={s.selectedText}>수식 예시 입력</Text></Pressable>}
@@ -97,13 +97,19 @@ export function Chat({ chat, voiceEntry, history, openNote }: { chat: ChatState;
         {chat.analyses[m.id]?.confidence === '충분한 근거' && !!chat.analyses[m.id].review[0] &&
           <Text style={s.caption}>다시 살펴볼 개념 · {chat.analyses[m.id].review[0]}</Text>}
         </View>
-        {m.role==='user' && chat.current && <Pressable accessibilityRole="button"
-          accessibilityLabel={`질문 ${number} ${note?'저장한 오답노트 열기':'오답노트에 저장'}`}
-          accessibilityState={{disabled:!!chat.storageError}} disabled={!!chat.storageError}
-          onPress={()=>{if(note) openNote(note.id); else if(chat.current) chat.saveNote(chat.current.id,m.id);}}
-          style={({pressed})=>[s.bookmark,note && s.savedBookmark,pressed && {opacity:0.65}]}>
-          <Text accessibilityLiveRegion="polite" style={s.selectedText}>{note?'★ 저장됨 · 오답노트 열기':'☆ 오답노트에 저장'}</Text>
-        </Pressable>}
+        {m.role==='user' && chat.current && <View style={s.studyActions}>
+          {studyGroups.filter(([state])=>state!=='복습 중').map(([state,label])=>
+            <Pressable key={state} accessibilityRole="button" accessibilityLabel={`질문 ${number} ${label}`}
+              accessibilityState={{selected:note?.state===state}} disabled={!!chat.storageError}
+              onPress={()=>{if(chat.current) chat.saveNote(chat.current.id,m.id,state);}}
+              style={[s.bookmark,note?.state===state&&s.savedBookmark]}>
+              <Text style={s.selectedText}>{label}</Text>
+            </Pressable>)}
+          {note && <Pressable accessibilityRole="button" accessibilityLabel={`질문 ${number} 학습 기록 열기`}
+            onPress={()=>openNote(note.id)} style={s.bookmark}>
+            <Text accessibilityLiveRegion="polite" style={s.selectedText}>{studyLabel(note.state)} · 기록 열기</Text>
+          </Pressable>}
+        </View>}
       </View>;})}
       {status === 'loading' && <View style={s.inline}><ActivityIndicator color={color.blue} /><Text accessibilityLiveRegion="polite" style={s.caption}>{chat.phase}</Text><Pressable accessibilityRole="button" style={s.choice} onPress={chat.cancel}><Text style={s.selectedText}>생성 취소</Text></Pressable></View>}
       {status === 'error' && <View style={s.theirs}><Text accessibilityLiveRegion="polite" style={s.body}>{chat.error}</Text><Pressable accessibilityRole="button" onPress={chat.retry} style={s.choice}><Text style={s.selectedText}>다시 시도</Text></Pressable><Pressable accessibilityRole="button" onPress={chat.cancel} style={s.choice}><Text style={s.caption}>닫기</Text></Pressable></View>}
@@ -147,7 +153,7 @@ const s = StyleSheet.create({
   bubble: { padding: 16, gap: 8, borderRadius: 17, maxWidth: '94%' },
   mine: { backgroundColor: color.blue }, theirs: { backgroundColor: '#F2F5FA', alignSelf: 'flex-start', borderRadius: 17, padding: 16, width:'94%' }, light: { color: '#fff' },
   bookmark:{minHeight:44,justifyContent:'center',paddingHorizontal:12,paddingVertical:8,borderRadius:11,borderWidth:1,borderColor:color.line,backgroundColor:color.paper},
-  savedBookmark:{backgroundColor:color.pale,borderColor:'#ADC4F3'},saveGuide:{paddingHorizontal:18,paddingVertical:8,flexDirection:'row',alignItems:'center',gap:7,backgroundColor:color.canvas},
+  savedBookmark:{backgroundColor:color.pale,borderColor:'#ADC4F3'},studyActions:{flexDirection:'row',flexWrap:'wrap',gap:6,justifyContent:'flex-end'},
   composer: { borderTopWidth: 1, borderColor: color.line, paddingHorizontal: 12, paddingVertical: 5, gap: 4 }, inline: { flexDirection: 'row', gap: 8, alignItems: 'center' },
   choice: { paddingVertical: 9, paddingHorizontal: 12, borderRadius: 15 }, active: { backgroundColor: color.pale }, selectedText: { color: color.blue, fontWeight: '700', fontSize: 13 },
   inputRow: { flexDirection: 'row', alignItems: 'flex-end', gap: 6 }, input: { flex: 1, minHeight: 44, maxHeight: 100, backgroundColor: '#F4F6FA', borderRadius: 14, paddingHorizontal: 12, paddingVertical: 10, fontSize: 16, color: color.ink },

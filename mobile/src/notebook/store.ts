@@ -1,13 +1,17 @@
 import { db } from '../history/store';
 import type { Note, Passage, ReviewState } from './model';
 
-export function listNotes() { return db().getAllSync<Note>('SELECT * FROM wrong_notes WHERE archived=0 ORDER BY saved DESC'); }
-export function saveNote(session:string, question:number) {
+export function listNotes(includeArchived=false) {
+  return db().getAllSync<Note>('SELECT * FROM wrong_notes WHERE archived=0 OR ? ORDER BY saved DESC',+includeArchived);
+}
+export function saveNote(session:string, question:number, state?:ReviewState) {
   const d=db();
   if (!Number.isInteger(question) || !d.getFirstSync("SELECT 1 FROM messages WHERE session=? AND id=? AND role='user'",session,question))
     throw new Error('저장할 질문을 확인해 주세요.');
-  d.runSync(`INSERT INTO wrong_notes(session,question,saved) VALUES (?,?,?)
-    ON CONFLICT(session,question) DO UPDATE SET archived=0 WHERE wrong_notes.archived=1`,session,question,Date.now());
+  d.runSync(`INSERT INTO wrong_notes(session,question,saved,state) VALUES (?,?,?,?)
+    ON CONFLICT(session,question) DO UPDATE SET archived=0,state=COALESCE(?,wrong_notes.state)`,
+    session,question,Date.now(),state??'복습 중',state??null);
+  return d.getFirstSync<{id:string}>('SELECT id FROM wrong_notes WHERE session=? AND question=?',session,question)!.id;
 }
 // 목록에서 숨기되 다시 저장하면 기존 연습 및 채점 기록을 그대로 연결한다.
 export function deleteNote(id:string) { db().runSync('UPDATE wrong_notes SET archived=1 WHERE id=?',id); }

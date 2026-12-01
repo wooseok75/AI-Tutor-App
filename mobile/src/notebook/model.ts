@@ -4,10 +4,13 @@ import type { Summary } from '../history/store';
 
 export const states = ['복습 전', '복습 중', '복습 완료'] as const;
 export type ReviewState = typeof states[number];
+export const studyGroups = [['복습 전','복습 예정'],['복습 중','학습 중'],['복습 완료','학습 완료']] as const;
+export const studyLabel = (state:ReviewState) => studyGroups.find(([key])=>key===state)?.[1] ?? '학습 중';
 export type Note = {
   id: string; session: string; question: number | null; title: string; saved: number; reviewed: number | null;
   state: ReviewState; memo: string; favorite: number; basis: number | null; revision: string | null;
   detail: string | null; generated: number | null; refreshed: number | null;
+  archived?: number;
 };
 export const sections = ['문제의 핵심', '개념과 공식', '첫 어려움', '풀이 과정', '복습할 내용'] as const;
 export type Section = typeof sections[number];
@@ -26,7 +29,7 @@ export function noteContext(note: Pick<Note, 'question'>, messages: Message[], a
   return { messages: selected, analyses: scoped };
 }
 
-export function noteSummary(note: Note, session: Summary, messages: Message[], analyses: Record<number, LearningAnalysis>): Summary {
+export function noteSummary(note: Pick<Note,'question'>, session: Summary, messages: Message[], analyses: Record<number, LearningAnalysis>): Summary {
   const scoped = noteContext(note, messages, analyses);
   const first = scoped.messages[0], values = Object.values(scoped.analyses);
   return { ...session, title: first?.text.trim().slice(0,80) || (first?.photo || first?.missingPhoto ? '사진 문제' : '저장된 문제'),
